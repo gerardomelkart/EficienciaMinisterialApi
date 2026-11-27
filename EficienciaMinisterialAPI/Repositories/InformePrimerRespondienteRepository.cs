@@ -29,12 +29,16 @@ public sealed class InformePrimerRespondienteRepository(SqlConnectionFactory fac
             SELECT DISTINCT e.id, e.nombre FROM primer_respondiente.carga c
             JOIN primer_respondiente.registro r ON r.id_carga = c.id JOIN catalogo.entidad e ON e.id = r.entidad
             WHERE {Alcance} ORDER BY e.nombre;
+            SELECT DISTINCT u.id, u.usuario FROM primer_respondiente.carga c
+            JOIN primer_respondiente.registro r ON r.id_carga = c.id
+            JOIN seguridad.usuario u ON u.id = c.id_usuario WHERE {Alcance} ORDER BY u.usuario;
             DROP TABLE #periodos;
             """, Parametros(usuario, new()));
         var periodos = (await datos.ReadAsync<PeriodoInfo>()).ToList();
         var corporaciones = (await datos.ReadAsync()).ToList();
         var entidades = (await datos.ReadAsync()).ToList();
-        return new { periodos, corporaciones, entidades, acceso = new {
+        var usuarios = (await datos.ReadAsync()).ToList();
+        return new { usuarios, periodos, corporaciones, entidades, acceso = new {
             puedeElegirCorporacion = usuario.Rol == "SUPER_USUARIO" || (usuario.Rol == "CONSULTA" && usuario.Institucion == null),
             puedeElegirEntidad = usuario.Rol == "SUPER_USUARIO" || usuario.Ambito == "NACIONAL",
             corporacion = usuario.Institucion, entidad = usuario.Entidad
@@ -45,7 +49,7 @@ public sealed class InformePrimerRespondienteRepository(SqlConnectionFactory fac
     {
         EsSuper = usuario.Rol == "SUPER_USUARIO", Rol = usuario.Rol,
         InstitucionAcceso = usuario.Institucion, usuario.Ambito, EntidadAcceso = usuario.Entidad,
-        filtros.Anio, Inicio = filtros.Inicio?.Date, Fin = filtros.Fin?.Date, filtros.Corporacion, filtros.Entidad,
+        filtros.Mes, filtros.Quincena, filtros.IdUsuario, filtros.Anio, Inicio = filtros.Inicio?.Date, Fin = filtros.Fin?.Date, filtros.Corporacion, filtros.Entidad,
         Offset = (filtros.Pagina - 1) * filtros.Tamano, filtros.Tamano, UsuarioId = usuario.Id
     };
 
@@ -77,6 +81,9 @@ public sealed class InformePrimerRespondienteRepository(SqlConnectionFactory fac
             LEFT JOIN catalogo.fuero f ON f.codigo = r.tipo_fuero
             WHERE {Alcance}
                 AND (@Anio IS NULL OR (c.periodo_inicio >= DATEFROMPARTS(@Anio, 1, 1) AND c.periodo_inicio < DATEFROMPARTS(@Anio + 1, 1, 1)))
+                AND (@Mes IS NULL OR MONTH(c.periodo_inicio) = @Mes)
+                AND (@Quincena IS NULL OR CASE WHEN DAY(c.periodo_inicio) <= 15 THEN 1 ELSE 2 END = @Quincena)
+                AND (@IdUsuario IS NULL OR c.id_usuario = @IdUsuario)
                 AND (@Inicio IS NULL OR (c.periodo_inicio = @Inicio AND c.periodo_fin = @Fin))
                 AND (@Corporacion IS NULL OR c.institucion = @Corporacion)
                 AND (@Entidad IS NULL OR r.entidad = @Entidad);

@@ -3,6 +3,9 @@ namespace EficienciaMinisterialAPI.Models;
 public sealed class FiltrosInformePr
 {
     public int? Anio { get; set; }
+    public int? Mes { get; set; }
+    public int? Quincena { get; set; }
+    public int? IdUsuario { get; set; }
     public string Orden { get; set; } = "PeriodoInicio";
     public bool Descendente { get; set; } = true;
     public string OrdenResumen { get; set; } = "PeriodoInicio";
@@ -18,7 +21,7 @@ public sealed class FiltrosInformePr
 
     public void Validar()
     {
-        if(Anio is < 2000 or > 2100 || !Columnas.Contains(Orden) || !ColumnasResumen.Contains(OrdenResumen) || Inicio.HasValue != Fin.HasValue || Inicio > Fin || Pagina < 1 || Pagina > 1_000_000
+        if(Mes is < 1 or > 12 || Quincena is < 1 or > 2 || IdUsuario is <= 0 || Anio is < 2000 or > 2100 || !Columnas.Contains(Orden) || !ColumnasResumen.Contains(OrdenResumen) || Inicio.HasValue != Fin.HasValue || Inicio > Fin || Pagina < 1 || Pagina > 1_000_000
             || Tamano is < 1 or > 100 || Corporacion?.Length > 20 || Entidad is 0 or > 32)
         {
             throw new ArgumentException("Revise el periodo, corporación, entidad o paginación del reporte.");
