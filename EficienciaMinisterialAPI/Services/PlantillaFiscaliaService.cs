@@ -128,7 +128,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory, Cruce
                 c.folio AS FolioEntrega, i.nombre AS Corporacion, r.folio_rnd AS FolioRnd,
                 r.fecha_detencion AS FechaDetencion, r.nombre_detenido AS NombreDetenido,
                 e.nombre AS Entidad, r.autoridad_puesta AS AutoridadPuesta,
-                CASE WHEN r.tipo_fuero = 'FF' THEN 'Federal' ELSE 'Común' END AS Fuero
+                CASE WHEN r.tipo_fuero = 'FF' THEN 'Federal' ELSE 'Común' END AS Fuero, r.rnd_coincidencias AS Coincidencias
             FROM primer_respondiente.carga c JOIN primer_respondiente.registro r ON r.id_carga = c.id
             JOIN catalogo.institucion i ON i.codigo = c.institucion
             JOIN catalogo.entidad e ON e.id = r.entidad
@@ -264,7 +264,13 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory, Cruce
         var hoja = libro.AddWorksheet("Seguimiento");
         hoja.Range(1, 1, 1, Origen.Length).Merge().Value = "DATOS REPORTADOS POR PRIMER RESPONDIENTE";
         hoja.Range(1, Origen.Length + 1, 1, Origen.Length + Respuesta.Length).Merge().Value = "SEGUIMIENTO DE FISCALÍA — CAMPOS PARA LLENAR";
-        var encabezados = Origen.Concat(Respuesta).ToArray();
+        var ultimaRespuesta = Origen.Length + Respuesta.Length;
+        string[] camposRnd = ["Folio RND localizado", "ID de persona detenida", "ID de detención", "Nombre en RND",
+            "Fecha de detención en RND", "Entidad en RND", "Municipio en RND", "Fuero en RND",
+            "ID de puesta a disposición", "Autoridad en RND", "Motivo de detención", "Tipo de detención"];
+        var encabezados = Origen.Concat(Respuesta).Concat(camposRnd).ToArray();
+        hoja.Range(1, ultimaRespuesta + 1, 1, encabezados.Length).Merge().Value = "REGISTRO NACIONAL DE DETENCIONES — DATOS PRECARGADOS";
+        hoja.Range(1, ultimaRespuesta + 1, 2, encabezados.Length).Style.Fill.BackgroundColor = XLColor.FromHtml("#785C36");
         for(var i = 0; i < encabezados.Length; i++) hoja.Cell(2, i + 1).Value = encabezados[i];
         var numero = 3;
         foreach(var r in filas)
@@ -274,14 +280,22 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory, Cruce
             hoja.Cell(numero, 5).Value = r.FolioRnd; hoja.Cell(numero, 6).Value = r.FechaDetencion;
             hoja.Cell(numero, 7).Value = r.NombreDetenido; hoja.Cell(numero, 8).Value = r.Entidad;
             hoja.Cell(numero, 9).Value = r.AutoridadPuesta; hoja.Cell(numero, 10).Value = r.Fuero;
+            var cruces = System.Text.Json.JsonSerializer.Deserialize<List<CoincidenciaRnd>>(r.Coincidencias ?? "[]") ?? [];
+            Func<CoincidenciaRnd, string?>[] valoresRnd = [
+                c => c.Folio, c => c.IdDetenido, c => c.IdDetencion, c => c.NombrePr,
+                c => c.FechaDetencion?.ToString("dd/MM/yyyy"), c => c.Entidad, c => c.Municipio,
+                c => c.Fuero, c => c.IdPuesta, c => c.Autoridad, c => c.Motivo, c => c.Tipo
+            ];
+            for(var colRnd = 0; colRnd < valoresRnd.Length; colRnd++)
+                hoja.Cell(numero, ultimaRespuesta + colRnd + 1).Value = string.Join("\n", cruces.Select(valoresRnd[colRnd]));
             numero++;
         }
         var ultima = Math.Max(3, numero - 1);
         hoja.Range(1, 1, 2, Origen.Length).Style.Fill.BackgroundColor = XLColor.FromHtml("#691c32");
-        hoja.Range(1, 11, 2, encabezados.Length).Style.Fill.BackgroundColor = XLColor.FromHtml("#235b4e");
+        hoja.Range(1, 11, 2, ultimaRespuesta).Style.Fill.BackgroundColor = XLColor.FromHtml("#235b4e");
         hoja.Range(1, 1, 2, encabezados.Length).Style.Font.FontColor = XLColor.White;
         hoja.Range(1, 1, 2, encabezados.Length).Style.Font.Bold = true;
-        var captura = hoja.Range(3, 11, ultima, encabezados.Length);
+        var captura = hoja.Range(3, 11, ultima, ultimaRespuesta);
         captura.Style.Fill.BackgroundColor = XLColor.FromHtml("#eaf3ec");
         var colorLinea = XLColor.FromHtml("#abc1b4");
         captura.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
