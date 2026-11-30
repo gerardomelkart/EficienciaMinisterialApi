@@ -29,7 +29,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory, Cruce
     // La otra fiscalía no puede absorber las filas reservadas para una recarga completa.
     private const string Reservada = """
         EXISTS (SELECT 1 FROM fiscalia.entrega f
-            JOIN seguridad.reapertura a ON a.modulo='FISCALIA_ORIGEN' AND a.folio=CONCAT('EM-FIS-',YEAR(f.inicio),'-',f.id)
+            JOIN seguridad.reapertura a ON a.modulo IN ('FISCALIA_ORIGEN','FISCALIA_RND') AND a.folio=CONCAT('EM-FIS-',YEAR(f.inicio),'-',f.id)
             WHERE f.vigente=1 AND f.reabierta=1 AND f.inicio=c.periodo_inicio AND f.fin=c.periodo_fin
             AND ((@Nacional=1 AND f.entidad=r.entidad) OR
                 (@Nacional=0 AND f.entidad IS NULL AND EXISTS (
@@ -49,7 +49,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory, Cruce
             JOIN primer_respondiente.registro r ON r.id=s.registro JOIN primer_respondiente.carga c ON c.id=r.id_carga
             WHERE c.vigente=1 AND c.reabierta=1;
             SELECT COALESCE(MAX(a.id),0) FROM #recarga f JOIN seguridad.reapertura a
-            ON a.folio=CONCAT('EM-FIS-',YEAR(@inicio),'-',f.id) AND a.modulo='FISCALIA_ORIGEN';
+            ON a.folio=CONCAT('EM-FIS-',YEAR(@inicio),'-',f.id) AND a.modulo IN ('FISCALIA_ORIGEN','FISCALIA_RND');
             DROP TABLE #recarga;
             """, Alcance(usuario,inicio,fin), tx);
         var pendiente = await datos.ReadFirstOrDefaultAsync<string>();
@@ -88,7 +88,14 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory, Cruce
             """, Alcance(usuario))).ToList();
         var pendientesOrigen = enCorreccion.Select(p => (p.Inicio,p.Fin)).ToHashSet();
         periodos.RemoveAll(p => pendientesOrigen.Contains((p.Inicio,p.Fin)));
-        return new { periodos, entregas, enCorreccion };
+        var avisos = await db.QueryAsync<PeriodoInfo>("""
+            SELECT DISTINCT f.inicio, f.fin FROM fiscalia.entrega f
+            JOIN seguridad.reapertura a ON a.folio=CONCAT('EM-FIS-',YEAR(f.inicio),'-',f.id)
+            WHERE f.vigente=1 AND f.reabierta=1 AND a.modulo='FISCALIA_RND'
+            AND ((@Nacional=1 AND f.entidad IS NULL) OR (@Nacional=0 AND f.entidad=@Entidad))
+            ORDER BY f.inicio DESC;
+            """, Alcance(usuario));
+        return new { periodos, entregas, enCorreccion, avisos = avisos.Where(p => !pendientesOrigen.Contains((p.Inicio,p.Fin))) };
     }
 
     public async Task<(byte[]? Archivo, int Total)> DescargarAsync(UsuarioInfo usuario, DateTime inicio, DateTime fin)

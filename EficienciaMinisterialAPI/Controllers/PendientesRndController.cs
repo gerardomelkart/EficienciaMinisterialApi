@@ -1,0 +1,183 @@
+using ClosedXML.Excel;
+using Dapper;
+using EficienciaMinisterialAPI.Data;
+using EficienciaMinisterialAPI.Models;
+using EficienciaMinisterialAPI.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using System.Text.Json;
+
+namespace EficienciaMinisterialAPI.Controllers;
+
+[ApiController, Authorize(Roles = "PRIMER_RESPONDIENTE,SUPER_USUARIO")]
+[Route("api/primer-respondiente/pendientes-rnd")]
+public sealed class PendientesRndController(SqlConnectionFactory factory, CruceRndService rnd) : ControllerBase
+{
+    private UsuarioInfo Usuario => (UsuarioInfo)HttpContext.Items["Usuario"]!;
+    private const string Pendientes = """
+        FROM primer_respondiente.registro r JOIN primer_respondiente.carga c ON c.id=r.id_carga
+        WHERE c.estado='CONFIRMADA' AND c.vigente=1 AND c.reabierta=0 AND r.estado_cruce='NO_LOCALIZADO'
+        AND (@Rol='SUPER_USUARIO' OR (c.institucion=@Institucion
+            AND (@Ambito='NACIONAL' OR (@Ambito='ESTATAL' AND r.entidad=@Entidad))))
+        """;
+    private const string Consulta = """
+        SELECT r.id, r.fila FilaExcel, r.folio_rnd Folio, r.nombre_detenido Nombre, r.fecha_detencion Fecha,
+               r.corporacion, r.entidad, c.periodo_inicio Inicio, c.periodo_fin Fin, c.folio FolioEntrega,
+               COALESCE(CONVERT(varchar(33),r.rnd_consultado_utc,126),'') Version
+        """;
+    private object Parametros(Guid id) => new { id, Usuario.Rol, Usuario.Institucion, Usuario.Ambito, Usuario.Entidad };
+    public sealed record Fila(long Id, int FilaExcel, string Folio, string Nombre, DateTime Fecha,
+        string Corporacion, byte Entidad, DateTime Inicio, DateTime Fin, string FolioEntrega, string Version);
+
+    private const string Filas = Consulta + " " + Pendientes + " AND c.id=@id ORDER BY r.fila";
+    private static readonly string[] Encabezados = ["Referencia", "Folio RND", "Nombre informado", "Fecha de detención", "Versión"];
+
+    [HttpGet]
+    public async Task<IActionResult> Listar()
+    {
+        await using var db = await factory.AbrirAsync();
+        return Ok(await db.QueryAsync("SELECT c.id, c.folio, c.institucion, c.periodo_inicio inicio, c.periodo_fin fin, COUNT(*) pendientes " +
+            Pendientes + " GROUP BY c.id,c.folio,c.institucion,c.periodo_inicio,c.periodo_fin ORDER BY inicio DESC, c.folio", Usuario));
+    }
+
+    [HttpGet("{id:guid}/excel")]
+    public async Task<IActionResult> Descargar(Guid id)
+    {
+        await using var db = await factory.AbrirAsync();
+        var filas = (await db.QueryAsync<Fila>(Filas, Parametros(id))).ToList();
+        if(filas.Count == 0) return NotFound();
+        using var libro = new XLWorkbook();
+        var hoja = libro.AddWorksheet("Pendientes RND");
+        hoja.Cell(1, 1).InsertData(new[] { Encabezados });
+        for(var i = 0; i < filas.Count; i++)
+        {
+            var fila = filas[i];
+            hoja.Cell(i + 2, 1).Value = fila.Id.ToString();
+            hoja.Cell(i + 2, 2).Value = fila.Folio;
+            hoja.Cell(i + 2, 3).Value = fila.Nombre;
+            hoja.Cell(i + 2, 4).Value = fila.Fecha;
+            hoja.Cell(i + 2, 5).Value = fila.Version;
+        }
+        hoja.Column(4).Style.DateFormat.Format = "dd/mm/yyyy";
+        hoja.Column(5).Hide();
+        hoja.Row(1).Style.Font.Bold = true;
+        hoja.Columns(1, 4).Width = 26;
+        hoja.Column(3).Width = 46;
+        hoja.SheetView.FreezeRows(1);
+        using var salida = new MemoryStream();
+        libro.SaveAs(salida);
+        return File(salida.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            $"Pendientes_RND_{filas[0].FolioEntrega}.xlsx");
+    }
+
+    [HttpPost("{id:guid}/cruzar")]
+    [RequestSizeLimit(12 * 1024 * 1024)]
+    public async Task<IActionResult> Cruzar(Guid id, IFormFile archivo)
+    {
+        if(archivo.Length == 0 || !string.Equals(Path.GetExtension(archivo.FileName), ".xlsx", StringComparison.OrdinalIgnoreCase))
+            return BadRequest(new { mensaje = "Seleccione un archivo Excel .xlsx." });
+        await using var db = await factory.AbrirAsync();
+        var parametros = Parametros(id);
+        var consulta = Filas;
+        var originales = (await db.QueryAsync<Fila>(consulta, parametros)).ToList();
+        if(originales.Count == 0) return NotFound();
+        List<Fila> correcciones = [];
+        try
+        {
+            using var entrada = archivo.OpenReadStream();
+            using var libro = new XLWorkbook(entrada);
+            var hoja = libro.Worksheet("Pendientes RND");
+            if(!Encabezados.Select((encabezado, i) => hoja.Cell(1, i + 1).GetString() == encabezado).All(v => v))
+                return BadRequest(new { mensaje = "Conserve los encabezados del Excel descargado." });
+            var pendientes = originales.ToDictionary(f => f.Id);
+            foreach(var fila in hoja.RowsUsed().Where(f => f.RowNumber() > 1))
+            {
+                if(!long.TryParse(fila.Cell(1).GetString(), out var referencia) ||
+                    !pendientes.Remove(referencia, out var original) || fila.Cell(5).GetString() != original.Version)
+                    return BadRequest(new { mensaje = "El Excel contiene referencias repetidas, ajenas o desactualizadas. Descargue la lista vigente." });
+                var folio = fila.Cell(2).GetString().Trim();
+                var nombre = fila.Cell(3).GetString().Trim();
+                if(!fila.Cell(4).TryGetValue<DateTime>(out var fecha) ||
+                    folio.Length > 40 || nombre.Length > 300 || (folio.Length == 0 && nombre.Length == 0))
+                    return BadRequest(new { mensaje = $"Revise el folio, nombre y fecha en la fila {fila.RowNumber()} del Excel." });
+                correcciones.Add(original with { Folio = folio, Nombre = nombre, Fecha = fecha.Date });
+            }
+            if(pendientes.Count != 0)
+                return BadRequest(new { mensaje = "El Excel debe contener exactamente todos los pendientes de esta entrega." });
+        }
+        catch(Exception ex) when(ex is InvalidDataException or ArgumentException or FormatException or System.Xml.XmlException or ClosedXML.Excel.Exceptions.ClosedXMLException)
+        {
+            return BadRequest(new { mensaje = "No fue posible leer el Excel de pendientes." });
+        }
+
+        var solicitudes = correcciones.Select((f, i) => new RegistroCarga(i + 1, f.Corporacion,
+            f.Folio, f.Fecha, "", f.Nombre, f.Entidad, "")).ToList();
+        var resultado = await rnd.CruzarAsync(solicitudes);
+        if(resultado.Administrativas.Values.Any(filas => filas.Count > 0))
+            return Conflict(new { mensaje = "El cruce encontró faltas administrativas. Revise la entrega mediante Reaperturas." });
+
+        await using var tx = await db.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        var periodo = originales[0];
+        var bloqueo = await db.ExecuteScalarAsync<int>("""
+            DECLARE @r int;
+            EXEC @r=sys.sp_getapplock @Resource=@recurso,@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=15000;
+            SELECT @r;
+            """, new { recurso = $"EM-FISCALIA-{periodo.Inicio:yyyyMMdd}-{periodo.Fin:yyyyMMdd}" }, tx);
+        if(bloqueo < 0) return Conflict(new { mensaje = "Hay una entrega en curso. Intente nuevamente." });
+        var vigentes = await db.QueryAsync<Fila>(consulta, parametros, tx);
+        if(!vigentes.SequenceEqual(originales))
+            return Conflict(new { mensaje = "Los pendientes cambiaron. Descargue la lista vigente." });
+
+        var entidades = new HashSet<byte>();
+        var localizados = 0;
+        for(var i = 0; i < correcciones.Count; i++)
+        {
+            var fila = correcciones[i];
+            var cruces = resultado.Filas.GetValueOrDefault(i + 1) ?? [];
+            var estado = cruces.Count > 0 ? "LOCALIZADO" : "NO_LOCALIZADO";
+            var duplicado = await db.ExecuteScalarAsync<int>("""
+                SELECT COUNT(*) FROM primer_respondiente.registro r JOIN primer_respondiente.carga c ON r.id_carga=c.id
+                WHERE r.id<>@Id AND c.vigente=1 AND c.estado='CONFIRMADA' AND r.corporacion=@Corporacion
+                    AND r.fecha_detencion=@Fecha AND (c.periodo_inicio<>@Inicio OR c.periodo_fin<>@Fin)
+                    AND ((@Nombre<>'' AND r.nombre_detenido=@Nombre) OR
+                         (@Folio<>'' AND r.folio_rnd=@Folio AND (@Nombre='' OR r.nombre_detenido='' OR r.nombre_detenido=@Nombre)))
+                """, fila, tx);
+            if(duplicado > 0) return Conflict(new { mensaje = $"La referencia {fila.Id} coincide con un registro de otra quincena." });
+            await db.ExecuteAsync("""
+                UPDATE primer_respondiente.registro SET folio_rnd=@Folio,nombre_detenido=@Nombre,fecha_detencion=@Fecha,
+                    estado_cruce=@estado,rnd_tabla=@Tabla,rnd_fecha_fuente=@FechaFuente,
+                    rnd_consultado_utc=SYSUTCDATETIME(),rnd_coincidencias=@coincidencias
+                WHERE id=@Id;
+                """, new { fila.Id, fila.Folio, fila.Nombre, fila.Fecha, estado, resultado.Tabla,
+                    resultado.FechaFuente, coincidencias = JsonSerializer.Serialize(cruces) }, tx);
+            if(cruces.Count > 0)
+            {
+                localizados++;
+                entidades.Add(fila.Entidad);
+            }
+        }
+        if(entidades.Count > 0)
+            await db.ExecuteAsync("""
+                DECLARE @afectadas TABLE (id bigint);
+                UPDATE fiscalia.entrega SET reabierta=1
+                OUTPUT inserted.id INTO @afectadas
+                WHERE inicio=@Inicio AND fin=@Fin AND vigente=1
+                    AND (entidad IS NULL OR entidad IN @entidades);
+                INSERT seguridad.reapertura(modulo,folio,usuario)
+                SELECT 'FISCALIA_RND',CONCAT('EM-FIS-',YEAR(@Inicio),'-',id),@UsuarioId FROM @afectadas;
+                """, new { periodo.Inicio, periodo.Fin, entidades, UsuarioId = Usuario.Id }, tx);
+        await db.ExecuteAsync("""
+            UPDATE r SET duplicado = CASE WHEN r.folio_rnd <> '' AND EXISTS(
+                SELECT 1 FROM primer_respondiente.registro otro
+                JOIN primer_respondiente.carga oc ON oc.id = otro.id_carga
+                WHERE oc.estado='CONFIRMADA' AND oc.vigente=1 AND otro.id<>r.id AND otro.folio_rnd=r.folio_rnd
+            ) THEN 1 ELSE 0 END
+            FROM primer_respondiente.registro r JOIN primer_respondiente.carga c ON c.id=r.id_carga
+            WHERE c.estado='CONFIRMADA' AND c.vigente=1;
+            """, transaction: tx);
+        await db.ExecuteAsync("INSERT seguridad.bitacora(id_usuario,accion,id_carga) VALUES(@Id,'RECRUZAR_PENDIENTES_RND',@idCarga)",
+            new { Usuario.Id, idCarga = id }, tx);
+        await tx.CommitAsync();
+        return Ok(new { localizados, pendientes = originales.Count - localizados });
+    }
+}
