@@ -111,18 +111,41 @@ public sealed class AcuseCargaService
             doc.y -= 24;
             foreach(var entrega in grupo)
             {
-                doc.Parrafo(entrega.Modulo == "Fiscalía" ? $"Entidad / alcance: {entrega.Alcance}" : $"Institución: {entrega.Alcance}", 11, 16);
-                if(entrega.Modulo == "Primer respondiente")
-                    doc.Parrafo($"Entidades de detención: {entrega.Entidades}", 11, 16);
-                doc.Parrafo($"Folio de entrega: {entrega.Folio}   |   Registros: {entrega.Registros:N0}", 10, 16);
-                var detalle = entrega.Modulo == "Fiscalía"
-                    ? $"Recibidos: {entrega.Recibidos:N0}   |   No recibidos: {entrega.Registros-entrega.Recibidos:N0}"
-                    : $"Localizados en RND: {entrega.Localizados:N0}   |   Sin localizar: {entrega.Registros-entrega.Localizados:N0}";
-                doc.Parrafo(detalle, 10, 16);
+                var fiscalia = entrega.Modulo == "Fiscalía";
+                var confirmacion = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(entrega.Fecha, DateTimeKind.Utc),
+                    TimeZoneInfo.FindSystemTimeZoneById("Central Standard Time (Mexico)"));
+                doc.FilaDetalle("Folio de entrega", entrega.Folio);
+                doc.FilaDetalle(fiscalia ? "Entidad / alcance" : "Institución", entrega.Alcance);
+                if(!fiscalia)
+                    doc.FilaDetalle("Entidades de detención", entrega.Entidades);
+                doc.FilaDetalle("Confirmación (hora de México)", confirmacion.ToString("dd/MM/yyyy HH:mm", Cultura));
+                doc.FilaDetalle("Total de registros", entrega.Registros.ToString("N0", Cultura));
+                doc.FilaDetalle(fiscalia ? "Recibidos" : "Localizados en RND",
+                    (fiscalia ? entrega.Recibidos : entrega.Localizados).ToString("N0", Cultura));
+                doc.FilaDetalle(fiscalia ? "No recibidos" : "Sin localizar en RND",
+                    (entrega.Registros - (fiscalia ? entrega.Recibidos : entrega.Localizados)).ToString("N0", Cultura));
                 doc.y -= 8;
             }
         }
         return doc.Generar();
+    }
+
+    private void FilaDetalle(string etiqueta, string valor)
+    {
+        const double columnaValor = 240;
+        const double margen = 10;
+        const double alto = 23;
+        var primeraLinea = true;
+        foreach(var linea in AjustarLineas(valor, 10, Derecha - columnaValor - 2 * margen))
+        {
+            if(y - alto < 64) NuevaPagina();
+            contenido.Append(FormattableString.Invariant(
+                $"0.97 0.94 0.95 rg {Izquierda} {y - alto:0.##} {columnaValor - Izquierda} {alto} re f\n0.83 0.79 0.81 RG 0.5 w {Izquierda} {y - alto:0.##} {Derecha - Izquierda} {alto} re S\n{columnaValor} {y:0.##} m {columnaValor} {y - alto:0.##} l S\n"));
+            if(primeraLinea) Texto(etiqueta, Izquierda + margen, y - 15, 10, negrita: true);
+            Texto(linea, columnaValor + margen, y - 15, 10);
+            primeraLinea = false;
+            y -= alto;
+        }
     }
 
     private void NuevaPagina()
@@ -158,11 +181,18 @@ public sealed class AcuseCargaService
     }
     private void Parrafo(string texto, double tamano, double interlineado)
     {
+        foreach(var linea in AjustarLineas(texto, tamano, Derecha - Izquierda))
+            EscribirLinea(linea, tamano, interlineado);
+    }
+
+    private static IEnumerable<string> AjustarLineas(string texto, double tamano, double ancho)
+    {
         var restante = texto.Trim();
+        if(restante.Length == 0) yield return "";
         while(restante.Length > 0)
         {
             var corte = 0;
-            while(corte < restante.Length && Ancho(restante[..(corte + 1)], tamano) <= Derecha - Izquierda)
+            while(corte < restante.Length && Ancho(restante[..(corte + 1)], tamano) <= ancho)
             {
                 corte++;
             }
@@ -175,7 +205,7 @@ public sealed class AcuseCargaService
                 }
             }
             corte = Math.Max(1, corte);
-            EscribirLinea(restante[..corte].TrimEnd(), tamano, interlineado);
+            yield return restante[..corte].TrimEnd();
             restante = restante[corte..].TrimStart();
         }
     }
