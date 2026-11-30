@@ -49,7 +49,13 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
                 .Select(c => new { fila.Codigo, fila.Corporacion, Cruce = c }))
             .DistinctBy(f => (f.Codigo, f.Cruce.IdDetenido.Trim(), f.Cruce.IdDetencion.Trim()));
 
-        var resumen = detenidos.GroupBy(f => (f.Corporacion,
+        var resumen = detenidos.GroupBy(f => (Corporacion: f.Codigo switch
+            {
+                "SEMAR" => "Marina",
+                "SEDENA" => "SEDENA",
+                "SSPC" => "SSPC",
+                _ => f.Corporacion
+            },
             Entidad: f.Cruce.Entidad?.Trim().ToUpperInvariant() ?? "",
             Municipio: f.Cruce.Municipio?.Trim().ToUpperInvariant() ?? "",
             Fecha: f.Cruce.FechaDetencion!.Value.Date))
