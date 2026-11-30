@@ -12,22 +12,34 @@ public sealed class FiscaliasController(PlantillaFiscaliaService plantillas) : C
 {
     private UsuarioInfo Usuario => (UsuarioInfo)HttpContext.Items["Usuario"]!;
 
+    private UsuarioInfo UsuarioCarga(byte? entidad) => entidad is null ? Usuario : new UsuarioInfo
+    {
+        Id = Usuario.Id, Rol = Usuario.Rol, Ambito = "ESTATAL", Entidad = entidad
+    };
+
+    private bool EntidadPermitida(byte? entidad) =>
+        entidad is null || (Usuario.Rol == "SUPER_USUARIO" && entidad is >= 1 and <= 32);
+
     [HttpGet("catalogos")]
-    public async Task<IActionResult> Catalogos()
+    public async Task<IActionResult> Catalogos([FromQuery] byte? entidad = null)
     {
         if(!PlantillaFiscaliaService.TieneAcceso(Usuario)) return Forbid();
-        return Ok(await plantillas.CatalogosAsync(Usuario));
+        if(!EntidadPermitida(entidad)) return BadRequest(new { mensaje = "Entidad no permitida para este acceso." });
+        var usuarioCarga = UsuarioCarga(entidad);
+        return Ok(await plantillas.CatalogosAsync(usuarioCarga));
     }
 
     [HttpGet("plantilla")]
-    public async Task<IActionResult> Plantilla([FromQuery] DateTime inicio, [FromQuery] DateTime fin)
+    public async Task<IActionResult> Plantilla([FromQuery] DateTime inicio, [FromQuery] DateTime fin, [FromQuery] byte? entidad = null)
     {
         if(!PlantillaFiscaliaService.TieneAcceso(Usuario)) return Forbid();
+        if(!EntidadPermitida(entidad)) return BadRequest(new { mensaje = "Entidad no permitida para este acceso." });
+        var usuarioCarga = UsuarioCarga(entidad);
         if(inicio == default || fin < inicio || fin == default)
             return BadRequest(new { mensaje = "Seleccione un periodo válido." });
-        if(await plantillas.EntregaPeriodoAsync(Usuario, inicio, fin) is { } anterior)
+        if(await plantillas.EntregaPeriodoAsync(usuarioCarga, inicio, fin) is { } anterior)
             return YaConfirmada(anterior);
-        var resultado = await plantillas.DescargarAsync(Usuario, inicio, fin);
+        var resultado = await plantillas.DescargarAsync(usuarioCarga, inicio, fin);
         if(resultado.Archivo == null) return BadRequest(new { mensaje = "No hay registros localizados en RND para este periodo." });
         return File(resultado.Archivo, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             $"Plantilla_Fiscalia_{inicio:dd-MM-yyyy}_al_{fin:dd-MM-yyyy}.xlsx");
@@ -58,13 +70,13 @@ public sealed class FiscaliasController(PlantillaFiscaliaService plantillas) : C
 
     [HttpPost("validar")]
     [RequestSizeLimit(32 * 1024 * 1024)]
-    public Task<IActionResult> Validar([FromQuery] DateTime inicio, [FromQuery] DateTime fin, IFormFile archivo)
-        => Procesar(inicio, fin, archivo, false);
+    public Task<IActionResult> Validar([FromQuery] DateTime inicio, [FromQuery] DateTime fin, IFormFile archivo, [FromQuery] byte? entidad = null)
+        => Procesar(inicio, fin, archivo, false, entidad);
 
     [HttpPost("confirmar")]
     [RequestSizeLimit(32 * 1024 * 1024)]
-    public Task<IActionResult> Confirmar([FromQuery] DateTime inicio, [FromQuery] DateTime fin, IFormFile archivo)
-        => Procesar(inicio, fin, archivo, true);
+    public Task<IActionResult> Confirmar([FromQuery] DateTime inicio, [FromQuery] DateTime fin, IFormFile archivo, [FromQuery] byte? entidad = null)
+        => Procesar(inicio, fin, archivo, true, entidad);
 
     [HttpGet("entregas/{id:long}/acuse")]
     public async Task<IActionResult> Acuse(long id)
@@ -78,13 +90,15 @@ public sealed class FiscaliasController(PlantillaFiscaliaService plantillas) : C
     private IActionResult YaConfirmada(PlantillaFiscaliaService.Entrega entrega) =>
         Conflict(new { mensaje = $"La quincena ya fue confirmada con el folio {entrega.Folio}. Puede consultar su acuse.", entrega });
 
-    private async Task<IActionResult> Procesar(DateTime inicio, DateTime fin, IFormFile archivo, bool confirmar)
+    private async Task<IActionResult> Procesar(DateTime inicio, DateTime fin, IFormFile archivo, bool confirmar, byte? entidad)
     {
         if(!PlantillaFiscaliaService.TieneAcceso(Usuario)) return Forbid();
+        if(!EntidadPermitida(entidad)) return BadRequest(new { mensaje = "Entidad no permitida para este acceso." });
+        var usuarioCarga = UsuarioCarga(entidad);
         if(inicio == default || fin < inicio || archivo.Length == 0 ||
             !string.Equals(Path.GetExtension(archivo.FileName), ".xlsx", StringComparison.OrdinalIgnoreCase))
             return BadRequest(new { mensaje = "Seleccione un periodo y un archivo .xlsx." });
-        if(await plantillas.EntregaPeriodoAsync(Usuario, inicio, fin) is { } anterior)
+        if(await plantillas.EntregaPeriodoAsync(usuarioCarga, inicio, fin) is { } anterior)
             return YaConfirmada(anterior);
         using var entrada = archivo.OpenReadStream();
         ClosedXML.Excel.XLWorkbook libro;
@@ -97,20 +111,20 @@ public sealed class FiscaliasController(PlantillaFiscaliaService plantillas) : C
         {
             if(confirmar)
             {
-                var (entrega, revision) = await plantillas.ConfirmarAsync(Usuario, inicio, fin, libro);
+                var (entrega, revision) = await plantillas.ConfirmarAsync(usuarioCarga, inicio, fin, libro);
                 if(entrega != null) return Ok(entrega);
-                if(revision == null && await plantillas.EntregaPeriodoAsync(Usuario, inicio, fin) is { } previa) return YaConfirmada(previa);
+                if(revision == null && await plantillas.EntregaPeriodoAsync(usuarioCarga, inicio, fin) is { } previa) return YaConfirmada(previa);
                 return Conflict(new { mensaje = revision == null ? "Ya existe una entrega confirmada para este periodo y alcance." :
                     revision.Errores.FirstOrDefault()?.Detalle ?? "La precarga cambió. Revise el archivo antes de confirmar.", revision });
             }
-            var (filas, opciones, revisionOrigen) = await plantillas.ObtenerDatosAsync(Usuario, inicio, fin);
+            var (filas, opciones, revisionOrigen) = await plantillas.ObtenerDatosAsync(usuarioCarga, inicio, fin);
             if(filas.Count == 0) return BadRequest(new { mensaje = "No hay una precarga vigente para este periodo." });
             var resultado = ValidacionFiscalia.Revisar(libro, filas, opciones, revisionOrigen);
             byte[]? previo = null;
             if(resultado.Errores.Count == 0)
             {
-                var entidad = Usuario.Ambito == "ESTATAL" && Usuario.Rol != "SUPER_USUARIO" ? Usuario.Entidad : null;
-                previo = AcuseCargaService.CrearFiscalia(new(0, inicio, fin, DateTime.UtcNow, resultado.Recibidos, resultado.NoRecibidos, entidad), previo: true);
+                var entidadAcuse = usuarioCarga.Ambito == "ESTATAL" ? usuarioCarga.Entidad : null;
+                previo = AcuseCargaService.CrearFiscalia(new(0, inicio, fin, DateTime.UtcNow, resultado.Recibidos, resultado.NoRecibidos, entidadAcuse), previo: true);
             }
             return Ok(new { resultado.Omitidos, resultado.Esperados, resultado.Recibidos, resultado.NoRecibidos, resultado.Errores, previo });
         }

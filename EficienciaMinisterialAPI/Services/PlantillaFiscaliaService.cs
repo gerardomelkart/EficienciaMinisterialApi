@@ -11,9 +11,12 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory, Cruce
         || (usuario.Rol == "FISCALIA" && (usuario.Ambito == "NACIONAL"
             || (usuario.Ambito == "ESTATAL" && usuario.Entidad is >= 1 and <= 32)));
 
+    private static bool EsNacional(UsuarioInfo usuario) =>
+        usuario.Ambito == "NACIONAL" || (usuario.Rol == "SUPER_USUARIO" && usuario.Entidad is null);
+
     private static object Alcance(UsuarioInfo usuario, DateTime? inicio = null, DateTime? fin = null) => new
     {
-        Nacional = usuario.Rol == "SUPER_USUARIO" || usuario.Ambito == "NACIONAL",
+        Nacional = EsNacional(usuario),
         usuario.Entidad, inicio = inicio?.Date, fin = fin?.Date
     };
 
@@ -187,7 +190,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory, Cruce
     {
         await using var db = await factory.AbrirAsync();
         await using var tx = await db.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
-        byte? entidad = usuario.Rol == "SUPER_USUARIO" || usuario.Ambito == "NACIONAL" ? null : usuario.Entidad;
+        byte? entidad = EsNacional(usuario) ? null : usuario.Entidad;
         var parametros = new { inicio = inicio.Date, fin = fin.Date, entidad };
         var bloqueo = await db.ExecuteScalarAsync<int>("""
             DECLARE @resultado int;
