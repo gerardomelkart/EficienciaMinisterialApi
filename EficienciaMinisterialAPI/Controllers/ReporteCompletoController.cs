@@ -32,6 +32,65 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
         return Ok(new {periodos,entidades,corporaciones,nacional=Nacional});
     }
 
+    [HttpGet("tablero-presidencial")]
+    [Authorize(Roles = "SUPER_USUARIO,CONSULTA")]
+    public async Task<IActionResult> DescargarTableroPresidencial()
+    {
+        await using var db = await factory.AbrirAsync();
+        var filas = await db.QueryAsync<FilaTablero>(
+            "SELECT i.codigo AS Codigo, i.nombre AS Corporacion, r.rnd_coincidencias AS Coincidencias " +
+            Fuente + " AND r.estado_cruce='LOCALIZADO' ORDER BY r.rnd_fecha_fuente DESC, r.id",
+            Alcance(), commandTimeout: 180);
+
+        var detenidos = filas.SelectMany(fila =>
+            (JsonSerializer.Deserialize<List<CoincidenciaRnd>>(fila.Coincidencias ?? "[]") ?? [])
+                .Where(c => c.FechaDetencion.HasValue && !string.IsNullOrWhiteSpace(c.IdDetenido)
+                    && !string.IsNullOrWhiteSpace(c.IdDetencion))
+                .Select(c => new { fila.Codigo, fila.Corporacion, Cruce = c }))
+            .DistinctBy(f => (f.Codigo, f.Cruce.IdDetenido.Trim(), f.Cruce.IdDetencion.Trim()));
+
+        var resumen = detenidos.GroupBy(f => (f.Corporacion,
+            Entidad: f.Cruce.Entidad?.Trim().ToUpperInvariant() ?? "",
+            Municipio: f.Cruce.Municipio?.Trim().ToUpperInvariant() ?? "",
+            Fecha: f.Cruce.FechaDetencion!.Value.Date))
+            .OrderBy(g => g.Key.Corporacion).ThenBy(g => g.Key.Entidad)
+            .ThenBy(g => g.Key.Municipio).ThenBy(g => g.Key.Fecha).ToList();
+
+        if(resumen.Count >= XLHelper.MaxRowNumber)
+            return BadRequest(new { mensaje = "El resumen supera el límite de filas de Excel." });
+
+        using var libro = new XLWorkbook();
+        var hoja = libro.AddWorksheet("Resumen");
+        string[] titulos = ["corporacion", "entidad_detencion_rnd", "municipio_detencion_rnd",
+            "fecha_detencion", "año", "mes", "dia", "rubro", "unidad", "cantidad"];
+        hoja.Cell(1, 1).InsertData(new[] { titulos });
+        if(resumen.Count > 0) hoja.Cell(2, 1).InsertData(resumen.Select(g => new object[] {
+            g.Key.Corporacion, g.Key.Entidad, g.Key.Municipio, g.Key.Fecha,
+            g.Key.Fecha.Year, g.Key.Fecha.Month, g.Key.Fecha.Day, "Detenciones", "Detenidos", g.Count()
+        }));
+        var encabezado = hoja.Range(1, 1, 1, titulos.Length);
+        encabezado.Style.Fill.BackgroundColor = XLColor.FromHtml("#691C32");
+        encabezado.Style.Font.FontColor = XLColor.White;
+        encabezado.Style.Font.Bold = true;
+        hoja.Column(4).Style.DateFormat.Format = "dd/mm/yyyy";
+        hoja.Columns(1, titulos.Length).AdjustToContents();
+        hoja.SheetView.FreezeRows(1);
+        hoja.Range(1, 1, resumen.Count + 1, titulos.Length).SetAutoFilter();
+
+        using var salida = new MemoryStream();
+        libro.SaveAs(salida);
+        Response.Headers.CacheControl = "no-store";
+        return File(salida.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "Tablero_Presidencial.xlsx");
+    }
+
+    private sealed class FilaTablero
+    {
+        public string Codigo { get; set; } = "";
+        public string Corporacion { get; set; } = "";
+        public string? Coincidencias { get; set; }
+    }
+
     [HttpGet]
     public async Task<IActionResult> Consultar(DateTime? inicio=null, byte? entidad=null, bool excel=false, string? corporacion=null, string? texto=null, int? anio=null, int? mes=null, int? quincena=null)
     {
