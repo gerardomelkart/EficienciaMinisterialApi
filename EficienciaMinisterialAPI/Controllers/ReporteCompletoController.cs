@@ -39,13 +39,12 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
         await using var db = await factory.AbrirAsync();
         var anios = await db.QueryAsync<int>("SELECT DISTINCT YEAR(c.periodo_inicio) anio " + Fuente + " ORDER BY anio DESC", Alcance());
         var entidades = await db.QueryAsync("SELECT DISTINCT e.id,e.nombre " + Fuente + " ORDER BY e.nombre", Alcance());
-        var usuarios = await db.QueryAsync("SELECT DISTINCT u.id,u.usuario nombre " + Fuente.Replace("WHERE", "JOIN seguridad.usuario u ON u.id=c.id_usuario WHERE") + " ORDER BY nombre", Alcance());
-        return Ok(new { anios, entidades, usuarios });
+        return Ok(new { anios, entidades });
     }
 
     [HttpGet("tablero-presidencial")]
     [Authorize(Roles = "SUPER_USUARIO,CONSULTA")]
-    public async Task<IActionResult> DescargarTableroPresidencial(int? anio, int? mes, int? quincena, byte? entidad, int? usuario)
+    public async Task<IActionResult> DescargarTableroPresidencial(int? anio, int? mes, int? quincena, byte? entidad)
     {
         await using var db = await factory.AbrirAsync();
         var filas = await db.QueryAsync<FilaTablero>(
@@ -56,10 +55,9 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
              AND (@mes IS NULL OR MONTH(c.periodo_inicio)=@mes)
              AND (@quincena IS NULL OR CASE WHEN DAY(c.periodo_inicio)<=15 THEN 1 ELSE 2 END=@quincena)
              AND (@entidad IS NULL OR r.entidad=@entidad)
-             AND (@usuario IS NULL OR c.id_usuario=@usuario)
              ORDER BY r.rnd_fecha_fuente DESC, r.id
             """, new { nacional=Nacional, asignada=Usuario.Entidad, institucion=Usuario.Institucion,
-                anio, mes, quincena, entidad, usuario }, commandTimeout: 180);
+                anio, mes, quincena, entidad }, commandTimeout: 180);
 
         var detenidos = filas.SelectMany(fila =>
             (JsonSerializer.Deserialize<List<CoincidenciaRnd>>(fila.Coincidencias ?? "[]") ?? [])
