@@ -96,18 +96,17 @@ public sealed class AcuseCargaService
         var primera = entregas[0];
         var doc = new AcuseCargaService();
         doc.NuevaPagina();
-        doc.Texto("ACUSE DE RECEPCIÓN POR PERIODO", Izquierda, 681, 19, negrita: true, color: "0.38 0.07 0.19");
+        doc.Texto("ACUSE DE RECEPCIÓN POR PERIODO", Izquierda, 681, 17, negrita: true);
         doc.y = 650;
         doc.Parrafo($"Usuario: {primera.Usuario}", 12, 18);
         doc.Parrafo($"Quincena: {primera.Inicio:dd/MM/yyyy} al {primera.Fin:dd/MM/yyyy}", 12, 18);
-        doc.Parrafo($"Folio de referencia: {primera.Folio}", 11, 17);
         doc.Parrafo("Los totales corresponden a las entregas vigentes al momento de generar este acuse.", 10, 15);
         foreach(var grupo in entregas.GroupBy(e => e.Modulo))
         {
             if(doc.y < 155) doc.NuevaPagina();
             doc.y -= 22;
-            doc.contenido.Append(FormattableString.Invariant($"0.38 0.07 0.19 rg 54 {doc.y-7:0.##} 504 23 re f\n"));
-            doc.Texto(grupo.Key, Izquierda + 10, doc.y + 1, 12, negrita: true, color: "1 1 1");
+            doc.contenido.Append(FormattableString.Invariant($"0.72 0.72 0.72 rg 54 {doc.y-7:0.##} 504 23 re f\n"));
+            doc.Texto(grupo.Key, Izquierda + 10, doc.y + 1, 12, negrita: true);
             doc.y -= 24;
             foreach(var entrega in grupo)
             {
@@ -140,7 +139,7 @@ public sealed class AcuseCargaService
         {
             if(y - alto < 64) NuevaPagina();
             contenido.Append(FormattableString.Invariant(
-                $"0.97 0.94 0.95 rg {Izquierda} {y - alto:0.##} {columnaValor - Izquierda} {alto} re f\n0.83 0.79 0.81 RG 0.5 w {Izquierda} {y - alto:0.##} {Derecha - Izquierda} {alto} re S\n{columnaValor} {y:0.##} m {columnaValor} {y - alto:0.##} l S\n"));
+                $"0.95 0.95 0.95 rg {Izquierda} {y - alto:0.##} {columnaValor - Izquierda} {alto} re f\n0.72 0.72 0.72 RG 0.5 w {Izquierda} {y - alto:0.##} {Derecha - Izquierda} {alto} re S\n{columnaValor} {y:0.##} m {columnaValor} {y - alto:0.##} l S\n"));
             if(primeraLinea) Texto(etiqueta, Izquierda + margen, y - 15, 10, negrita: true);
             Texto(linea, columnaValor + margen, y - 15, 10);
             primeraLinea = false;
