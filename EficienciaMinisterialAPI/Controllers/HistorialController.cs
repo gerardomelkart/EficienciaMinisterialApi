@@ -8,19 +8,25 @@ using Microsoft.AspNetCore.Mvc;
 namespace EficienciaMinisterialAPI.Controllers;
 
 [ApiController]
-[Authorize(Roles = "PRIMER_RESPONDIENTE,FISCALIA,SUPER_USUARIO")]
+[Authorize(Roles = "PRIMER_RESPONDIENTE,FISCALIA,SUPER_USUARIO,CONSULTA")]
 [Route("api/historial/cargas")]
 public sealed class HistorialController(SqlConnectionFactory factory) : ControllerBase
 {
     private const string Entregas = """
         SELECT CONVERT(varchar(36), c.id) Id, 'Primer respondiente' Modulo, c.folio,
             c.id_usuario UsuarioId, u.usuario, c.periodo_inicio Inicio, c.periodo_fin Fin,
-            c.confirmado_utc Fecha, c.total_registros Registros, c.institucion Alcance,
-            (SELECT COUNT(*) FROM primer_respondiente.registro r WHERE r.id_carga=c.id AND r.estado_cruce='LOCALIZADO') Localizados,
+            c.confirmado_utc Fecha, CASE WHEN @EntidadConsulta IS NULL THEN c.total_registros ELSE
+                (SELECT COUNT(*) FROM primer_respondiente.registro r WHERE r.id_carga=c.id AND r.entidad=@EntidadConsulta) END Registros, c.institucion Alcance,
+            (SELECT COUNT(*) FROM primer_respondiente.registro r WHERE r.id_carga=c.id AND r.estado_cruce='LOCALIZADO'
+                AND (@EntidadConsulta IS NULL OR r.entidad=@EntidadConsulta)) Localizados,
             0 Recibidos
         FROM primer_respondiente.carga c JOIN seguridad.usuario u ON u.id=c.id_usuario
         WHERE c.estado='CONFIRMADA' AND c.vigente=1 AND c.reabierta=0
-          AND (@Rol='SUPER_USUARIO' OR (c.id_usuario=@UsuarioActivo AND EXISTS (
+          AND (@Rol='SUPER_USUARIO' OR (@Rol='CONSULTA'
+              AND (@Institucion IS NULL OR @Institucion=c.institucion)
+              AND (@Ambito='NACIONAL' OR EXISTS (
+                  SELECT 1 FROM primer_respondiente.registro r WHERE r.id_carga=c.id AND r.entidad=@EntidadConsulta)))
+              OR (c.id_usuario=@UsuarioActivo AND EXISTS (
               SELECT 1 FROM seguridad.usuario_acceso a WHERE a.id_usuario=@UsuarioActivo AND a.rol='PRIMER_RESPONDIENTE'
               AND (a.institucion IS NULL OR a.institucion=c.institucion) AND (a.ambito='NACIONAL' OR (a.ambito='ESTATAL' AND a.entidad IS NOT NULL
                   AND NOT EXISTS (SELECT 1 FROM primer_respondiente.registro r WHERE r.id_carga=c.id AND r.entidad<>a.entidad))))))
@@ -31,7 +37,8 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
         FROM fiscalia.entrega e JOIN seguridad.usuario u ON u.id=e.usuario
         LEFT JOIN catalogo.entidad n ON n.id=e.entidad
         WHERE e.vigente=1 AND e.reabierta=0
-          AND (@Rol='SUPER_USUARIO' OR (e.usuario=@UsuarioActivo AND EXISTS (
+          AND (@Rol='SUPER_USUARIO' OR (@Rol='CONSULTA' AND (@Ambito='NACIONAL' OR e.entidad=@EntidadConsulta))
+              OR (e.usuario=@UsuarioActivo AND EXISTS (
               SELECT 1 FROM seguridad.usuario_acceso a WHERE a.id_usuario=@UsuarioActivo AND a.rol='FISCALIA'
               AND ((a.ambito='NACIONAL' AND e.entidad IS NULL) OR (a.ambito='ESTATAL' AND a.entidad=e.entidad)))))
         """;
@@ -55,11 +62,14 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
 
     private UsuarioInfo Usuario => (UsuarioInfo)HttpContext.Items["Usuario"]!;
 
+    private static byte? EntidadConsulta(UsuarioInfo usuario) =>
+        usuario.Rol == "CONSULTA" && usuario.Ambito == "ESTATAL" ? usuario.Entidad : null;
+
     [HttpGet]
     public async Task<IActionResult> Consultar()
     {
         await using var db = await factory.AbrirAsync();
-        var entregas = await db.QueryAsync<Entrega>(Entregas, new { UsuarioActivo = Usuario.Id, Usuario.Rol });
+        var entregas = await db.QueryAsync<Entrega>(Entregas, new { UsuarioActivo = Usuario.Id, Usuario.Rol, Usuario.Ambito, Usuario.Institucion, EntidadConsulta = EntidadConsulta(Usuario) });
         var filas = entregas.GroupBy(e => (e.UsuarioId, e.Inicio, e.Fin)).Select(g =>
         {
             var primera = g.OrderBy(e => e.Fecha).ThenBy(e => e.Folio).First();
@@ -93,14 +103,14 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
                 AND origen.Inicio=e.Inicio AND origen.Fin=e.Fin
             WHERE origen.Id=@id AND origen.Modulo=@modulo
             ORDER BY e.Fecha,e.Folio;
-            """, new { UsuarioActivo = usuario.Id, usuario.Rol, id, modulo = fiscalia ? "Fiscalía" : "Primer respondiente" })).ToList();
+            """, new { UsuarioActivo = usuario.Id, usuario.Rol, usuario.Ambito, usuario.Institucion, EntidadConsulta = EntidadConsulta(usuario), id, modulo = fiscalia ? "Fiscalía" : "Primer respondiente" })).ToList();
         foreach(var entrega in entregas.Where(e => e.Modulo == "Primer respondiente"))
         {
             var entidades = await db.QueryAsync<string>("""
                 SELECT DISTINCT e.nombre FROM primer_respondiente.registro r
                 JOIN catalogo.entidad e ON e.id=r.entidad
-                WHERE r.id_carga=@Id ORDER BY e.nombre;
-                """, new { Id = Guid.Parse(entrega.Id) });
+                WHERE r.id_carga=@Id AND (@Entidad IS NULL OR r.entidad=@Entidad) ORDER BY e.nombre;
+                """, new { Id = Guid.Parse(entrega.Id), Entidad = EntidadConsulta(usuario) });
             entrega.Entidades = string.Join(", ", entidades);
         }
         return entregas;
