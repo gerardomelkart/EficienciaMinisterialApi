@@ -62,7 +62,7 @@ public sealed class InformePrimerRespondienteRepository(SqlConnectionFactory fac
         COALESCE(SUM(CASE WHEN Duplicado = 1 THEN 1 ELSE 0 END), 0) AS Duplicados
         """;
 
-    public async Task<InformePr> ConsultarAsync(UsuarioInfo usuario, FiltrosInformePr filtros, bool exportar = false)
+    public async Task<InformePr> ConsultarAsync(UsuarioInfo usuario, FiltrosInformePr filtros, bool exportar = false, bool incluirCruces = false)
     {
         filtros.Validar();
         await using var db = await factory.AbrirAsync();
@@ -72,7 +72,7 @@ public sealed class InformePrimerRespondienteRepository(SqlConnectionFactory fac
                 i.nombre AS Corporacion, r.folio_rnd AS FolioRnd, r.fecha_detencion AS FechaDetencion,
                 r.nombre_detenido AS NombreDetenido, e.nombre AS Entidad, r.autoridad_puesta AS AutoridadPuesta,
                 COALESCE(f.nombre, r.tipo_fuero, '') AS Fuero, r.estado_cruce AS EstadoCruce,
-                r.duplicado AS Duplicado, r.rnd_fecha_fuente AS FechaFuente, c.id AS OrdenCarga, r.fila AS OrdenFila
+                r.duplicado AS Duplicado, r.rnd_fecha_fuente AS FechaFuente, c.id AS OrdenCarga, r.fila AS OrdenFila{(incluirCruces ? ", r.rnd_coincidencias AS Coincidencias" : "")}
             INTO #informe
             FROM primer_respondiente.carga c
             JOIN primer_respondiente.registro r ON r.id_carga = c.id
