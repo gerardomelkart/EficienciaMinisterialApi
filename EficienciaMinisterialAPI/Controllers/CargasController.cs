@@ -8,7 +8,7 @@ using EficienciaMinisterialAPI.Repositories;
 
 namespace EficienciaMinisterialAPI.Controllers;
 [ApiController]
-[Authorize(Roles = "PRIMER_RESPONDIENTE,SUPER_USUARIO,CONSULTA")]
+[Authorize(Roles = "PRIMER_RESPONDIENTE,SUPER_USUARIO")]
 [Route("api/primer-respondiente")]
 public sealed class CargasController(ExcelCargaService excel, CargaRepository cargas, UsuarioRepository usuarios, LimitesCarga limites, CatalogoRepository catalogos, CruceRndService rnd) : ControllerBase
 {
