@@ -69,7 +69,7 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
                 folio = primera.Folio, registros = g.Sum(e => (long)e.Registros),
                 fecha = DateTime.SpecifyKind(g.Max(e => e.Fecha), DateTimeKind.Utc)
             };
-        }).OrderByDescending(e => e.Fecha);
+        }).OrderByDescending(e => e.fecha);
         Response.Headers.CacheControl = "no-store";
         return Ok(filas);
     }
