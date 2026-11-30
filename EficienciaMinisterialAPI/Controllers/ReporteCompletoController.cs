@@ -14,8 +14,8 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
 {
     private UsuarioInfo Usuario => (UsuarioInfo)HttpContext.Items["Usuario"]!;
     private bool Nacional => Usuario.Rol == "SUPER_USUARIO" || Usuario.Ambito == "NACIONAL";
-    private object Alcance(DateTime? inicio=null, byte? entidad=null, string? corporacion=null) => new { nacional=Nacional, asignada=Usuario.Entidad,
-        institucion=Usuario.Institucion, inicio=inicio?.Date, entidad, corporacion };
+    private object Alcance(DateTime? inicio=null, byte? entidad=null, string? corporacion=null, int? anio=null, int? mes=null, int? quincena=null) => new { nacional=Nacional, asignada=Usuario.Entidad,
+        institucion=Usuario.Institucion, inicio=inicio?.Date, entidad, corporacion, anio, mes, quincena };
     private const string Fuente = """
         FROM primer_respondiente.carga c JOIN primer_respondiente.registro r ON c.id=r.id_carga
         JOIN catalogo.entidad e ON e.id=r.entidad JOIN catalogo.institucion i ON i.codigo=c.institucion
@@ -33,14 +33,14 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
     }
 
     [HttpGet]
-    public async Task<IActionResult> Consultar(DateTime inicio, byte? entidad=null, bool excel=false, string? corporacion=null, string? texto=null)
+    public async Task<IActionResult> Consultar(DateTime? inicio=null, byte? entidad=null, bool excel=false, string? corporacion=null, string? texto=null, int? anio=null, int? mes=null, int? quincena=null)
     {
-        if(inicio==default || (!Nacional && entidad.HasValue && entidad!=Usuario.Entidad)) return BadRequest();
+        if((inicio is null && anio is null) || anio is < 1 or > 9999 || mes is < 1 or > 12 || quincena is < 1 or > 2 || (!Nacional && entidad.HasValue && entidad!=Usuario.Entidad)) return BadRequest();
         await using var db=await factory.AbrirAsync();
         var registros=await db.QueryAsync<Fila>("""
             WITH base AS (SELECT r.id,c.folio Entrega,r.folio_rnd Folio,r.nombre_detenido Nombre,r.fecha_detencion Fecha,
                 e.nombre Entidad,i.nombre Corporacion,r.estado_cruce Cruce,r.rnd_coincidencias Coincidencias,r.fila
-            """+" "+Fuente+" AND c.periodo_inicio=@inicio AND (@entidad IS NULL OR r.entidad=@entidad) AND (@corporacion IS NULL OR c.institucion=@corporacion)) "+"""
+            """+" "+Fuente+" AND (@inicio IS NULL OR c.periodo_inicio=@inicio) AND (@anio IS NULL OR YEAR(c.periodo_inicio)=@anio) AND (@mes IS NULL OR MONTH(c.periodo_inicio)=@mes) AND (@quincena IS NULL OR CASE WHEN DAY(c.periodo_inicio)<=15 THEN 1 ELSE 2 END=@quincena) AND (@entidad IS NULL OR r.entidad=@entidad) AND (@corporacion IS NULL OR c.institucion=@corporacion)) "+"""
             SELECT b.*, f.folio FolioFiscalia,f.datos Datos
             FROM base b OUTER APPLY (
                 SELECT TOP (1) CONCAT('EM-FIS-',YEAR(t.inicio),'-',t.id) folio,s.datos
@@ -48,7 +48,7 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
                 WHERE s.registro=b.id AND t.vigente=1 AND t.reabierta=0 AND (@nacional=1 OR t.entidad=@asignada OR t.entidad IS NULL)
                 ORDER BY CASE WHEN t.entidad IS NULL THEN 1 ELSE 0 END, t.id DESC
             ) f ORDER BY b.Entidad,b.Corporacion,b.Entrega,b.fila,f.folio
-            """,Alcance(inicio,entidad,corporacion),commandTimeout:180);
+            """,Alcance(inicio,entidad,corporacion,anio,mes,quincena),commandTimeout:180);
         string[] columnas=["ENTIDAD", "num", "id_key", "corporacion_reporta", "nombre_detenido_corporacion", "fecha_detencion_corporacion", "folio_RND", "num_detenido", "num_detencion", "nombre_detenido", "fecha_detencion", "municipio_detencion", "tipo_fuero", "id_puesta", "autoridad_puesta", "motivo_detencion", "tipo detención", "recibido_por_fiscalia", "libertad_sede_ministerial", "razon_libertad", "audiencia_inicial", "legal_detencion", "motivo_no_legal", "vinculacion_proceso", "motivo_no_vinculacion", "prision_preventiva", "medida_cautelar", "MASC", "procedimiento_abreviado", "inicia_juicio", "descripcion_conclusion", "comentarios", "Entrega de primer respondiente", "Folio RND informado", "Cruce RND", "Entrega de Fiscalía"];
         var busqueda=texto?.Trim();
         var comparador=System.Globalization.CultureInfo.GetCultureInfo("es-MX").CompareInfo;
