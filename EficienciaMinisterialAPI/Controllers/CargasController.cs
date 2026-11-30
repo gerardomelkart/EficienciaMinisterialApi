@@ -214,7 +214,7 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
     }
 
     [HttpGet("cargas/{id:guid}/acuse")]
-    public async Task<IActionResult> Acuse(Guid id)
+    public async Task<IActionResult> Acuse(Guid id, [FromServices] EficienciaMinisterialAPI.Data.SqlConnectionFactory factory)
     {
         var carga = await cargas.ObtenerParaAcuseAsync(Usuario, id);
         if(carga == null)
@@ -222,6 +222,13 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
             return NotFound();
         }
         Response.Headers.CacheControl = "no-store";
+        if(carga.Estado == "CONFIRMADA")
+        {
+            var consolidado = await HistorialController.ObtenerAcuseAsync(factory, Usuario, id.ToString(), false);
+            if(consolidado.Count > 0)
+                return File(AcuseCargaService.CrearPorPeriodo(consolidado), "application/pdf",
+                    $"Acuse_{consolidado[0].Inicio:yyyy-MM-dd}_al_{consolidado[0].Fin:yyyy-MM-dd}.pdf");
+        }
         return File(AcuseCargaService.Crear(carga), "application/pdf", AcuseCargaService.NombreArchivo(carga, "Acuse", "pdf"));
     }
 }

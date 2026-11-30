@@ -91,6 +91,40 @@ public sealed class AcuseCargaService
         return doc.Generar();
     }
 
+    public static byte[] CrearPorPeriodo(IReadOnlyList<Controllers.HistorialController.Entrega> entregas)
+    {
+        var primera = entregas[0];
+        var doc = new AcuseCargaService();
+        doc.NuevaPagina();
+        doc.Texto("ACUSE DE RECEPCIÓN POR PERIODO", Izquierda, 681, 19, negrita: true, color: "0.38 0.07 0.19");
+        doc.y = 650;
+        doc.Parrafo($"Usuario: {primera.Usuario}", 12, 18);
+        doc.Parrafo($"Quincena: {primera.Inicio:dd/MM/yyyy} al {primera.Fin:dd/MM/yyyy}", 12, 18);
+        doc.Parrafo($"Folio de referencia: {primera.Folio}", 11, 17);
+        doc.Parrafo("Los totales corresponden a las entregas vigentes al momento de generar este acuse.", 10, 15);
+        foreach(var grupo in entregas.GroupBy(e => e.Modulo))
+        {
+            if(doc.y < 155) doc.NuevaPagina();
+            doc.y -= 22;
+            doc.contenido.Append(FormattableString.Invariant($"0.38 0.07 0.19 rg 54 {doc.y-7:0.##} 504 23 re f\n"));
+            doc.Texto(grupo.Key, Izquierda + 10, doc.y + 1, 12, negrita: true, color: "1 1 1");
+            doc.y -= 24;
+            foreach(var entrega in grupo)
+            {
+                doc.Parrafo(entrega.Modulo == "Fiscalía" ? $"Entidad / alcance: {entrega.Alcance}" : $"Institución: {entrega.Alcance}", 11, 16);
+                if(entrega.Modulo == "Primer respondiente")
+                    doc.Parrafo($"Entidades de detención: {entrega.Entidades}", 11, 16);
+                doc.Parrafo($"Folio de entrega: {entrega.Folio}   |   Registros: {entrega.Registros:N0}", 10, 16);
+                var detalle = entrega.Modulo == "Fiscalía"
+                    ? $"Recibidos: {entrega.Recibidos:N0}   |   No recibidos: {entrega.Registros-entrega.Recibidos:N0}"
+                    : $"Localizados en RND: {entrega.Localizados:N0}   |   Sin localizar: {entrega.Registros-entrega.Localizados:N0}";
+                doc.Parrafo(detalle, 10, 16);
+                doc.y -= 8;
+            }
+        }
+        return doc.Generar();
+    }
+
     private void NuevaPagina()
     {
         if (contenido.Length > 0) paginas.Add(contenido);
