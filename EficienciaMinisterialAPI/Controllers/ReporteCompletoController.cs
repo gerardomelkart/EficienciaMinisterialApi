@@ -32,15 +32,34 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
         return Ok(new {periodos,entidades,corporaciones,nacional=Nacional});
     }
 
+    [HttpGet("tablero-presidencial/filtros")]
+    [Authorize(Roles = "SUPER_USUARIO,CONSULTA")]
+    public async Task<IActionResult> FiltrosTablero()
+    {
+        await using var db = await factory.AbrirAsync();
+        var anios = await db.QueryAsync<int>("SELECT DISTINCT YEAR(c.periodo_inicio) anio " + Fuente + " ORDER BY anio DESC", Alcance());
+        var entidades = await db.QueryAsync("SELECT DISTINCT e.id,e.nombre " + Fuente + " ORDER BY e.nombre", Alcance());
+        var usuarios = await db.QueryAsync("SELECT DISTINCT u.id,u.usuario nombre " + Fuente.Replace("WHERE", "JOIN seguridad.usuario u ON u.id=c.id_usuario WHERE") + " ORDER BY nombre", Alcance());
+        return Ok(new { anios, entidades, usuarios });
+    }
+
     [HttpGet("tablero-presidencial")]
     [Authorize(Roles = "SUPER_USUARIO,CONSULTA")]
-    public async Task<IActionResult> DescargarTableroPresidencial()
+    public async Task<IActionResult> DescargarTableroPresidencial(int? anio, int? mes, int? quincena, byte? entidad, int? usuario)
     {
         await using var db = await factory.AbrirAsync();
         var filas = await db.QueryAsync<FilaTablero>(
             "SELECT i.codigo AS Codigo, i.nombre AS Corporacion, r.rnd_coincidencias AS Coincidencias " +
-            Fuente + " AND r.estado_cruce='LOCALIZADO' ORDER BY r.rnd_fecha_fuente DESC, r.id",
-            Alcance(), commandTimeout: 180);
+            Fuente + " " + """
+             AND r.estado_cruce='LOCALIZADO'
+             AND (@anio IS NULL OR YEAR(c.periodo_inicio)=@anio)
+             AND (@mes IS NULL OR MONTH(c.periodo_inicio)=@mes)
+             AND (@quincena IS NULL OR CASE WHEN DAY(c.periodo_inicio)<=15 THEN 1 ELSE 2 END=@quincena)
+             AND (@entidad IS NULL OR r.entidad=@entidad)
+             AND (@usuario IS NULL OR c.id_usuario=@usuario)
+             ORDER BY r.rnd_fecha_fuente DESC, r.id
+            """, new { nacional=Nacional, asignada=Usuario.Entidad, institucion=Usuario.Institucion,
+                anio, mes, quincena, entidad, usuario }, commandTimeout: 180);
 
         var detenidos = filas.SelectMany(fila =>
             (JsonSerializer.Deserialize<List<CoincidenciaRnd>>(fila.Coincidencias ?? "[]") ?? [])
