@@ -93,6 +93,22 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
         CampoOpcional("Delito", "DELITO");
         CampoOpcional("Institucion", "INSTITUCION");
         CampoOpcional("InstitucionOficial", "INSTITUCION_1");
+        var folioIndexado = columnas.Contains("RND_FOLIO_BUSQUEDA");
+        var nombreIndexado = columnas.Contains("RND_NOMBRE_BUSQUEDA");
+        if(folioIndexado) campos.Add("[RND_FOLIO_BUSQUEDA]");
+        if(nombreIndexado) campos.Add("[RND_NOMBRE_BUSQUEDA]");
+        if(folioIndexado || nombreIndexado)
+        {
+            await db.ExecuteAsync("""
+                SET ANSI_NULLS ON;
+                SET ANSI_PADDING ON;
+                SET ANSI_WARNINGS ON;
+                SET ARITHABORT ON;
+                SET CONCAT_NULL_YIELDS_NULL ON;
+                SET QUOTED_IDENTIFIER ON;
+                SET NUMERIC_ROUNDABORT OFF;
+                """, transaction: tx);
+        }
         var fuenteSql = $"SELECT {string.Join(", ", campos)} FROM [dbo].[{tabla}]";
         var filtroAdministrativas = fa ? "1 = 1" : "r.FOLIO_DETENIDO NOT LIKE '%/IA/%' AND r.FOLIO_DETENIDO NOT LIKE '%/AI/%'";
         // #solicitud vive sólo en tempdb para esta conexión; no escribe tablas de RND.
@@ -126,6 +142,15 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
         {
             nombrePrSql = $"REPLACE({nombrePrSql}, '  ', ' ')";
         }
+        var folioBusqueda = folioIndexado ? "r.RND_FOLIO_BUSQUEDA" : "TRIM(r.FOLIO_DETENIDO)";
+        var nombreBusqueda = nombreIndexado ? "r.RND_NOMBRE_BUSQUEDA" : nombrePrSql;
+        var unionFolio = folioIndexado ? "INNER JOIN" : "INNER HASH JOIN";
+        var unionNombre = nombreIndexado ? "INNER JOIN" : "INNER HASH JOIN";
+        var fechaExacta = nombreIndexado
+            ? "r.FECHA_DETENCION >= s.fecha AND r.FECHA_DETENCION < DATEADD(day, 1, s.fecha)"
+            : "TRY_CONVERT(date, r.FECHA_DETENCION) = s.fecha";
+        logger.LogInformation("Cruce {Tabla}: claves preparadas en tabla diaria, folio={FolioIndexado}, nombre={NombreIndexado}",
+            tabla, folioIndexado, nombreIndexado);
         // La fuente procede de metadatos y nombres estrictos. Sólo se crean objetos locales en tempdb.
         var proyeccion = """
             SELECT DISTINCT s.fila, CONVERT(nvarchar(40), r.FOLIO_DETENIDO) AS Folio,
@@ -149,8 +174,8 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
             {proyeccion}
             INTO #coincidencia
             FROM ({fuenteSql}) r
-            INNER HASH JOIN #solicitud s ON s.folio <> ''
-                AND TRIM(r.FOLIO_DETENIDO) COLLATE Latin1_General_100_CI_AI = s.folio
+            {unionFolio} #solicitud s ON s.folio <> ''
+                AND {folioBusqueda} = s.folio COLLATE Latin1_General_100_CI_AI
             WHERE {filtroAdministrativas}
             OPTION(RECOMPILE);
             DELETE s FROM #solicitud s WHERE EXISTS(SELECT 1 FROM #coincidencia c WHERE c.fila = s.fila);
@@ -173,9 +198,9 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
                 {proyeccion}
                 INTO #coincidenciaNombre
                 FROM ({fuenteSql}) r
-                INNER HASH JOIN #solicitud s ON s.nombre <> ''
-                    AND TRY_CONVERT(date, r.FECHA_DETENCION) = s.fecha
-                    AND {nombrePrSql} COLLATE Latin1_General_100_CI_AI = s.nombre
+                {unionNombre} #solicitud s ON s.nombre <> ''
+                    AND {fechaExacta}
+                    AND {nombreBusqueda} = s.nombre COLLATE Latin1_General_100_CI_AI
                 WHERE {filtroAdministrativas}
                     AND r.FECHA_DETENCION >= @Desde AND r.FECHA_DETENCION < @Hasta
                 OPTION(RECOMPILE);
@@ -191,8 +216,8 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
             var soloNombre = await db.QueryAsync<int>($"""
                 SELECT DISTINCT s.fila
                 FROM ({fuenteSql}) r
-                INNER HASH JOIN #solicitud s ON s.nombre <> ''
-                    AND {nombrePrSql} COLLATE Latin1_General_100_CI_AI = s.nombre
+                {unionNombre} #solicitud s ON s.nombre <> ''
+                    AND {nombreBusqueda} = s.nombre COLLATE Latin1_General_100_CI_AI
                 WHERE {filtroAdministrativas}
                     AND TRY_CONVERT(date, r.FECHA_DETENCION) <> s.fecha
                 OPTION(RECOMPILE);

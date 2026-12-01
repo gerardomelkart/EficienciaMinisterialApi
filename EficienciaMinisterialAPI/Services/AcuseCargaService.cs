@@ -22,27 +22,21 @@ public sealed class AcuseCargaService
         return $"{prefijo}_PrimerRespondiente_{carga.PeriodoInicio:dd-MM-yyyy}_al_{carga.PeriodoFin:dd-MM-yyyy}{estado}.{extension}";
     }
 
-    public static byte[] Crear(CargaInfo carga)
+    public static byte[] Crear(CargaInfo carga, string usuario = "", string entidades = "", int localizados = 0)
     {
-        var doc = new AcuseCargaService { previo = carga.Estado != "CONFIRMADA" };
-        var fechaUtc = DateTime.SpecifyKind(carga.ConfirmadoUtc ?? carga.CreadoUtc, DateTimeKind.Utc);
-        var fecha = TimeZoneInfo.ConvertTimeFromUtc(fechaUtc, TimeZoneInfo.FindSystemTimeZoneById("Central Standard Time (Mexico)"));
-        doc.NuevaPagina();
-        doc.Texto(doc.previo ? "VISTA PREVIA DEL ACUSE POR PERIODO" : "ACUSE DE RECEPCIÓN POR PERIODO",
-            Izquierda, 681, 17, negrita: true);
-        doc.y = 650;
-        doc.Parrafo($"Quincena: {carga.PeriodoInicio:dd/MM/yyyy} al {carga.PeriodoFin:dd/MM/yyyy}", 12, 18);
-        doc.Parrafo(doc.previo
-            ? "Entrega pendiente de confirmación. El folio se asignará al confirmar."
-            : "Se recibió la información de detenciones de la institución indicada.", 10, 15);
-        doc.EncabezadoDetalle("Primer respondiente");
-        doc.FilaDetalle("Folio de entrega", carga.Folio ?? "Pendiente de confirmación");
-        doc.FilaDetalle("Institución", carga.Institucion);
-        doc.FilaDetalle("Archivo presentado", carga.NombreArchivo);
-        doc.FilaDetalle(doc.previo ? "Validación (hora de México)" : "Confirmación (hora de México)",
-            fecha.ToString("dd/MM/yyyy HH:mm:ss", Cultura));
-        doc.FilaDetalle("Total de registros", carga.TotalRegistros.ToString("N0", Cultura));
-        return doc.Generar();
+        return CrearPorPeriodo([new Controllers.HistorialController.Entrega
+        {
+            Modulo = "Primer respondiente",
+            Folio = carga.Folio ?? "Pendiente de confirmación",
+            Usuario = usuario,
+            Inicio = carga.PeriodoInicio,
+            Fin = carga.PeriodoFin,
+            Fecha = carga.ConfirmadoUtc ?? carga.CreadoUtc,
+            Registros = carga.TotalRegistros,
+            Alcance = carga.Institucion,
+            Localizados = localizados,
+            Entidades = entidades
+        }], previo: carga.Estado != "CONFIRMADA");
     }
 
     public static byte[] CrearFiscalia(PlantillaFiscaliaService.Entrega entrega, bool previo = false)
@@ -77,16 +71,18 @@ public sealed class AcuseCargaService
         return doc.Generar();
     }
 
-    public static byte[] CrearPorPeriodo(IReadOnlyList<Controllers.HistorialController.Entrega> entregas)
+    public static byte[] CrearPorPeriodo(IReadOnlyList<Controllers.HistorialController.Entrega> entregas, bool previo = false)
     {
         var primera = entregas[0];
-        var doc = new AcuseCargaService();
+        var doc = new AcuseCargaService { previo = previo };
         doc.NuevaPagina();
-        doc.Texto("ACUSE DE RECEPCIÓN POR PERIODO", Izquierda, 681, 17, negrita: true);
+        doc.Texto(previo ? "VISTA PREVIA DEL ACUSE POR PERIODO" : "ACUSE DE RECEPCIÓN POR PERIODO",
+            Izquierda, 681, 17, negrita: true);
         doc.y = 650;
         doc.Parrafo($"Usuario: {primera.Usuario}", 12, 18);
         doc.Parrafo($"Quincena: {primera.Inicio:dd/MM/yyyy} al {primera.Fin:dd/MM/yyyy}", 12, 18);
-        doc.Parrafo("Los totales corresponden a las entregas vigentes al momento de generar este acuse.", 10, 15);
+        doc.Parrafo(previo ? "Entrega pendiente de confirmación. El folio se asignará al confirmar."
+            : "Los totales corresponden a las entregas vigentes al momento de generar este acuse.", 10, 15);
         foreach(var grupo in entregas.GroupBy(e => e.Modulo))
         {
             doc.EncabezadoDetalle(grupo.Key);
@@ -99,7 +95,7 @@ public sealed class AcuseCargaService
                 doc.FilaDetalle(fiscalia ? "Entidad / alcance" : "Institución", entrega.Alcance);
                 if(!fiscalia)
                     doc.FilaDetalle("Entidades de detención", entrega.Entidades);
-                doc.FilaDetalle("Confirmación (hora de México)", confirmacion.ToString("dd/MM/yyyy HH:mm", Cultura));
+                doc.FilaDetalle(previo ? "Validación (hora de México)" : "Confirmación (hora de México)", confirmacion.ToString("dd/MM/yyyy HH:mm:ss", Cultura));
                 doc.FilaDetalle("Total de registros", entrega.Registros.ToString("N0", Cultura));
                 doc.FilaDetalle(fiscalia ? "Recibidos" : "Localizados en RND",
                     (fiscalia ? entrega.Recibidos : entrega.Localizados).ToString("N0", Cultura));

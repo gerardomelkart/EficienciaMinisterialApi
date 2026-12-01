@@ -308,13 +308,25 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
         return new(carga);
     }
 
-    public async Task<CargaInfo?> ObtenerParaAcuseAsync(UsuarioInfo usuario, Guid id)
+    public sealed record DatosAcuse(CargaInfo Carga, string Usuario, string Entidades, int Localizados);
+
+    public async Task<DatosAcuse?> ObtenerParaAcuseAsync(UsuarioInfo usuario, Guid id)
     {
         await using var db = await factory.AbrirAsync();
-        return await db.QuerySingleOrDefaultAsync<CargaInfo>($"""
+        using var datos = await db.QueryMultipleAsync($"""
             SELECT {Columnas} FROM primer_respondiente.carga c WHERE c.id = @id AND {Filtro(usuario)}
-            AND ((c.estado = 'CONFIRMADA' AND c.vigente=1 AND c.reabierta=0) OR (c.estado = 'VALIDADA' AND c.id_usuario = @UsuarioId AND @PuedeCargar = 1))
+            AND ((c.estado = 'CONFIRMADA' AND c.vigente=1 AND c.reabierta=0) OR (c.estado = 'VALIDADA' AND c.id_usuario = @UsuarioId AND @PuedeCargar = 1));
+            SELECT u.usuario FROM primer_respondiente.carga c JOIN seguridad.usuario u ON u.id=c.id_usuario WHERE c.id=@id;
+            SELECT COUNT(*) FROM primer_respondiente.registro WHERE id_carga=@id AND estado_cruce='LOCALIZADO';
+            SELECT DISTINCT e.nombre FROM primer_respondiente.registro r
+                JOIN catalogo.entidad e ON e.id=r.entidad WHERE r.id_carga=@id ORDER BY e.nombre;
             """, new { id, UsuarioId = usuario.Id, usuario.Institucion, usuario.Ambito, usuario.Entidad, PuedeCargar = usuario.Rol is "SUPER_USUARIO" or "PRIMER_RESPONDIENTE" });
+        var carga = await datos.ReadSingleOrDefaultAsync<CargaInfo>();
+        if(carga == null) return null;
+        var titular = await datos.ReadSingleAsync<string>();
+        var localizados = await datos.ReadSingleAsync<int>();
+        var entidades = await datos.ReadAsync<string>();
+        return new(carga, titular, string.Join(", ", entidades), localizados);
     }
 
     public async Task<IEnumerable<RegistroDescarga>> RegistrosAsync(UsuarioInfo usuario, Guid id)
