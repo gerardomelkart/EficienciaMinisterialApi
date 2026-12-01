@@ -9,7 +9,7 @@ using EficienciaMinisterialAPI.Models;
 namespace EficienciaMinisterialAPI.Services;
 public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga limites, ILogger<ExcelCargaService> logger)
 {
-    public static readonly string[] Encabezados = ["CORPORACION", "FOLIO_RND", "FECHA_DETENCION", "AUTORIDAD_EN_DONDE_SE_HIZO_LA_PUESTA", "NOMBRE_DETENIDO", "ENTIDAD_DETENCION", "TIPO_FUERO", "DELITO_DETENCION"];
+    public static readonly string[] Encabezados = ["CORPORACION", "FOLIO_RND", "FECHA_DETENCION", "AUTORIDAD_EN_DONDE_SE_HIZO_LA_PUESTA", "NOMBRE_DETENIDO", "ENTIDAD_DETENCION", "TIPO_FUERO"];
 
     public static string Normalizar(string valor)
     {
@@ -35,7 +35,6 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
             hoja.Cell(fila, 5).Value = registro.NombreDetenido;
             hoja.Cell(fila, 6).Value = registro.Entidad;
             hoja.Cell(fila, 7).Value = registro.TipoFuero;
-            hoja.Cell(fila, 8).Value = registro.DelitoDetencion ?? "";
             fila++;
         }
         hoja.Column(3).Style.DateFormat.Format = "dd/mm/yyyy";
@@ -117,7 +116,7 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
             errores.Add(new(1, "ESTRUCTURA", "No se encontró una hoja con los encabezados de la plantilla."));
             return (registros, errores, avisos);
         }
-        var cantidadColumnas = hoja.Cell(1, 8).IsEmpty() ? 7 : Encabezados.Length;
+        var cantidadColumnas = Encabezados.Length;
         for(var columna = 1; columna <= cantidadColumnas; columna++)
         {
             if(hoja.Cell(1, columna).GetString().Trim() != Encabezados[columna - 1])
@@ -220,9 +219,6 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
             {
                 errores.Add(new(fila, "LONGITUD", "Autoridad: máximo 500 caracteres. Nombre: máximo 300."));
             }
-            var delito = valores.ElementAtOrDefault(7);
-            if(delito?.Length > 500)
-                errores.Add(new(fila, "DELITO_DETENCION", "Máximo 500 caracteres."));
             var folioOriginal = hoja.Cell(fila, 2).GetString();
             if(folioOriginal.Length > 40 && folio.Length <= 40)
                 errores.Add(new(fila, "FOLIO_RND", "Máximo 40 caracteres en el valor informado."));
@@ -235,7 +231,7 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
             }
             if(errores.Count == anteriores)
             {
-                registros.Add(new(fila, corporacion!, folio, fecha.Date, valores[3], valores[4], entidad, fuero, delito, folioOriginal));
+                registros.Add(new(fila, corporacion!, folio, fecha.Date, valores[3], valores[4], entidad, fuero, folioOriginal));
             }
         }
         if(registros.Count == 0 && errores.Count == 0)

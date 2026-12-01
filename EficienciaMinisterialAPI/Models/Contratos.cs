@@ -32,7 +32,7 @@ public sealed class AccesoUsuario
 public sealed record ConfirmarCargaRequest(Guid IdCarga, bool AceptaNoLocalizados = false);
 public sealed record ErrorFila(int Fila, string Campo, string Mensaje, string? Valor = null, string? Cruce = null);
 public sealed record RegistroCarga(int Fila, string Corporacion, string FolioRnd, DateTime FechaDetencion,
-                                    string AutoridadPuesta, string NombreDetenido, byte Entidad, string TipoFuero, string? DelitoDetencion = null, string? FolioRndOriginal = null);
+                                    string AutoridadPuesta, string NombreDetenido, byte Entidad, string TipoFuero, string? FolioRndOriginal = null);
 public sealed class UsuarioInfo
 {
     public bool Activo { get; set; } = true;
@@ -91,7 +91,7 @@ public sealed record IncidenciaValidacion(string Tipo, int? Fila, string Campo, 
 public sealed record ExportarValidacionRequest(List<IncidenciaValidacion> Filas);
 
 public sealed record RegistroDescarga(string Corporacion, string FolioRnd, DateTime FechaDetencion,
-    string AutoridadPuesta, string NombreDetenido, string Entidad, string TipoFuero, string? DelitoDetencion = null);
+    string AutoridadPuesta, string NombreDetenido, string Entidad, string TipoFuero);
 
 public sealed record ResultadoConfirmacionCarga(CargaInfo? Carga, string? Mensaje = null, List<ErrorFila>? Errores = null);
 
