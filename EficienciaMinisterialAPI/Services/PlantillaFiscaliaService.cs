@@ -5,7 +5,7 @@ using EficienciaMinisterialAPI.Models;
 
 namespace EficienciaMinisterialAPI.Services;
 
-public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory, CruceRndService rnd)
+public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
 {
     public static bool TieneAcceso(UsuarioInfo usuario) => usuario.Rol == "SUPER_USUARIO"
         || (usuario.Rol == "FISCALIA" && (usuario.Ambito == "NACIONAL"
@@ -22,7 +22,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory, Cruce
 
     private const string Elegibles = """
         c.estado = 'CONFIRMADA' AND c.vigente = 1
-        AND c.reabierta = 0 AND r.estado_cruce IN ('LOCALIZADO','PENDIENTE')
+        AND c.reabierta = 0 AND r.estado_cruce='LOCALIZADO'
         AND (@Nacional = 1 OR r.entidad = @Entidad)
         """;
 
@@ -121,47 +121,20 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory, Cruce
     }
 
     private async Task<(List<FilaInformePr> Filas, List<Opcion> Opciones)> LeerAsync(UsuarioInfo usuario, DateTime inicio, DateTime fin,
-        Microsoft.Data.SqlClient.SqlConnection db, System.Data.Common.DbTransaction? tx, bool soloLocalizadas = false)
+        Microsoft.Data.SqlClient.SqlConnection db, System.Data.Common.DbTransaction? tx)
     {
         var filas = (await db.QueryAsync<FilaInformePr>($"""
             SELECT CAST(CASE WHEN {Atendido} THEN 1 ELSE 0 END AS bit) AS Atendido, r.estado_cruce AS EstadoCruce, r.id AS IdRegistro, c.periodo_inicio AS PeriodoInicio, c.periodo_fin AS PeriodoFin,
                 c.folio AS FolioEntrega, i.nombre AS Corporacion, r.folio_rnd AS FolioRnd,
                 r.fecha_detencion AS FechaDetencion, r.nombre_detenido AS NombreDetenido,
                 e.nombre AS Entidad, r.autoridad_puesta AS AutoridadPuesta,
-                CASE WHEN r.tipo_fuero = 'FF' THEN 'Federal' ELSE 'Común' END AS Fuero, r.rnd_coincidencias AS Coincidencias
+                CASE WHEN r.tipo_fuero = 'FF' THEN 'Federal' ELSE 'Común' END AS Fuero, {DatosRelacionales.CoincidenciasRnd} AS Coincidencias
             FROM primer_respondiente.carga c JOIN primer_respondiente.registro r ON r.id_carga = c.id
             JOIN catalogo.institucion i ON i.codigo = c.institucion
             JOIN catalogo.entidad e ON e.id = r.entidad
-            WHERE {Elegibles} AND NOT {Reservada} {(soloLocalizadas ? "AND r.estado_cruce='LOCALIZADO'" : "")} AND c.periodo_inicio = @inicio AND c.periodo_fin = @fin
+            WHERE {Elegibles} AND NOT {Reservada} AND c.periodo_inicio = @inicio AND c.periodo_fin = @fin
             ORDER BY c.institucion, r.entidad, c.folio, r.fila;
             """, Alcance(usuario, inicio, fin), transaction: tx, commandTimeout: 180)).ToList();
-        var pendientes = filas.Where(f => f.EstadoCruce == "PENDIENTE").ToList();
-        if (pendientes.Count > 0)
-        {
-            // La consulta RND usa el número de fila, el folio, el nombre y la fecha.
-            var solicitudes = pendientes.Select((f, i) => new RegistroCarga(i + 1, f.Corporacion,
-                f.FolioRnd, f.FechaDetencion, f.AutoridadPuesta, f.NombreDetenido, 0, f.Fuero)).ToList();
-            var resultado = await rnd.CruzarAsync(solicitudes);
-            var actualizaciones = pendientes.Select((f, i) =>
-            {
-                var normales = resultado.Filas.GetValueOrDefault(i + 1);
-                var administrativas = resultado.Administrativas.GetValueOrDefault(i + 1);
-                var estado = normales?.Count > 0 ? "LOCALIZADO" :
-                    administrativas?.Count > 0 ? "FALTA_ADMINISTRATIVA" : "NO_LOCALIZADO";
-                return new { f.IdRegistro, Estado = estado,
-                    Tabla = administrativas?.Count > 0 ? resultado.TablaFa : resultado.Tabla,
-                    Fecha = administrativas?.Count > 0 ? DateTime.ParseExact(resultado.TablaFa!.Substring(12, 8), "yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture) : resultado.FechaFuente,
-                    Coincidencias = System.Text.Json.JsonSerializer.Serialize(normales ?? administrativas ?? []) };
-            }).ToList();
-            await db.ExecuteAsync("""
-                UPDATE r SET estado_cruce=@Estado, rnd_tabla=@Tabla, rnd_fecha_fuente=@Fecha,
-                    rnd_consultado_utc=SYSUTCDATETIME(), rnd_coincidencias=@Coincidencias
-                FROM primer_respondiente.registro r JOIN primer_respondiente.carga c ON c.id=r.id_carga
-                WHERE r.id=@IdRegistro AND r.estado_cruce='PENDIENTE' AND c.vigente=1 AND c.reabierta=0
-                """, actualizaciones, tx);
-            // Volver a leer el estado persistido, incluso ante descargas simultáneas.
-            return await LeerAsync(usuario, inicio, fin, db, tx, soloLocalizadas: true);
-        }
         if(filas.Count > XLHelper.MaxRowNumber - 2) throw new ArgumentException("Seleccione un periodo con menos registros para generar Excel.");
         var opciones = (await db.QueryAsync<Opcion>("""
             SELECT grupo AS Grupo, descripcion AS Descripcion FROM catalogo.opcion_ministerial
@@ -235,12 +208,52 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory, Cruce
             SELECT {CamposEntrega} FROM fiscalia.entrega WHERE id=SCOPE_IDENTITY();
             """, new { parametros.inicio, parametros.fin, entidad, usuario = usuario.Id, revision.Recibidos, revision.NoRecibidos, huella }, tx);
         using var tabla = new System.Data.DataTable();
-        tabla.Columns.Add("entrega", typeof(long)); tabla.Columns.Add("registro", typeof(long)); tabla.Columns.Add("datos", typeof(string));
-        foreach(var (registro, datos) in revision.Respuestas) tabla.Rows.Add(entrega.Id, registro, System.Text.Json.JsonSerializer.Serialize(datos));
-        using var copia = new Microsoft.Data.SqlClient.SqlBulkCopy(db, Microsoft.Data.SqlClient.SqlBulkCopyOptions.CheckConstraints, (Microsoft.Data.SqlClient.SqlTransaction)tx);
-        copia.DestinationTableName = "fiscalia.respuesta";
-        foreach(System.Data.DataColumn col in tabla.Columns) copia.ColumnMappings.Add(col.ColumnName, col.ColumnName);
-        await copia.WriteToServerAsync(tabla);
+        using var medidas = new System.Data.DataTable();
+        foreach(var destino in new[] { tabla, medidas })
+        {
+            destino.Columns.Add("entrega", typeof(long));
+            destino.Columns.Add("registro", typeof(long));
+        }
+        (string Columna, string Encabezado, Type Tipo)[] columnas =
+        [
+            ("recibido_por_fiscalia", "RECIBIDO POR FISCALÍA", typeof(bool)),
+            ("libertad_ministerial", "LIBERTAD MINISTERIAL", typeof(bool)),
+            ("motivo_libertad", "MOTIVO LIBERTAD", typeof(string)),
+            ("audiencia_inicial", "AUDIENCIA INICIAL", typeof(bool)),
+            ("detencion_legal", "DETENCIÓN LEGAL", typeof(bool)),
+            ("motivo_detencion_ilegal", "MOTIVO DETENCIÓN ILEGAL", typeof(string)),
+            ("vinculacion_proceso", "VINCULACIÓN A PROCESO", typeof(bool)),
+            ("motivo_no_vinculacion", "MOTIVO NO VINCULACIÓN", typeof(string)),
+            ("prision_preventiva", "PRISIÓN PREVENTIVA", typeof(bool)),
+            ("masc", "MASC", typeof(bool)),
+            ("procedimiento_abreviado", "PROCEDIMIENTO ABREVIADO", typeof(bool)),
+            ("inicio_juicio_oral", "INICIO DE JUICIO ORAL", typeof(bool)),
+            ("situacion_conclusion", "SITUACIÓN O CONCLUSIÓN DEL PROCESO", typeof(string)),
+            ("comentarios", "COMENTARIOS", typeof(string))
+        ];
+        foreach(var (columna, _, tipo) in columnas) tabla.Columns.Add(columna, tipo);
+        medidas.Columns.Add("orden", typeof(int));
+        medidas.Columns.Add("medida", typeof(string));
+        foreach(var (registro, datos) in revision.Respuestas)
+        {
+            var fila = tabla.NewRow();
+            fila["entrega"] = entrega.Id;
+            fila["registro"] = registro;
+            foreach(var (columna, encabezado, tipo) in columnas)
+            {
+                if(datos.TryGetValue(encabezado, out var valor))
+                    fila[columna] = tipo == typeof(bool) ? valor == "Sí" : valor;
+            }
+            tabla.Rows.Add(fila);
+            if(datos.TryGetValue("MEDIDA CAUTELAR", out var lista))
+            {
+                var opcionesMedida = lista.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                for(var i = 0; i < opcionesMedida.Length; i++)
+                    medidas.Rows.Add(entrega.Id, registro, i + 1, opcionesMedida[i]);
+            }
+        }
+        await DatosRelacionales.CopiarAsync(db, (Microsoft.Data.SqlClient.SqlTransaction)tx, tabla, "fiscalia.respuesta");
+        await DatosRelacionales.CopiarAsync(db, (Microsoft.Data.SqlClient.SqlTransaction)tx, medidas, "fiscalia.respuesta_medida");
         await db.ExecuteAsync("INSERT seguridad.bitacora(id_usuario,accion) VALUES(@Id,'CONFIRMAR_ENTREGA_FISCALIA')", new { usuario.Id }, tx);
         await tx.CommitAsync();
         return (entrega with { Omitidos = revision.Omitidos }, null);

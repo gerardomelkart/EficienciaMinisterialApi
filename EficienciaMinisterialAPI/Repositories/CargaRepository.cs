@@ -42,7 +42,6 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
             datos.Columns.Add("rnd_tabla", typeof(string));
             datos.Columns.Add("rnd_fecha_fuente", typeof(DateTime));
             datos.Columns.Add("rnd_consultado_utc", typeof(DateTime));
-            datos.Columns.Add("rnd_coincidencias", typeof(string));
             datos.Columns.Add("estado_cruce", typeof(string));
             foreach(DataRow fila in datos.Rows)
             {
@@ -50,7 +49,6 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
                 fila["rnd_tabla"] = cruce.Tabla;
                 fila["rnd_fecha_fuente"] = cruce.FechaFuente;
                 fila["rnd_consultado_utc"] = DateTime.UtcNow;
-                fila["rnd_coincidencias"] = System.Text.Json.JsonSerializer.Serialize(coincidencias);
                 fila["estado_cruce"] = coincidencias.Count == 0 ? "NO_LOCALIZADO" : "LOCALIZADO";
             }
         }
@@ -63,6 +61,13 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
             copia.ColumnMappings.Add(columna.ColumnName, columna.ColumnName);
         }
         await copia.WriteToServerAsync(datos);
+        if(cruce != null)
+        {
+            var filas = await db.QueryAsync<(long Id, int Fila)>(
+                "SELECT id, fila FROM primer_respondiente.registro WHERE id_carga=@id", new { id }, tx);
+            await DatosRelacionales.GuardarCrucesAsync(db, tx,
+                filas.Select(f => (f.Id, cruce.Filas.GetValueOrDefault(f.Fila) ?? new List<CoincidenciaRnd>())));
+        }
         var loteMs = reloj.ElapsedMilliseconds - conexionMs - preparacionMs;
         await db.ExecuteAsync("INSERT seguridad.bitacora(id_usuario, accion, id_carga) VALUES(@UsuarioId, 'VALIDAR_CARGA', @id)", new { UsuarioId = usuario.Id, id }, tx);
         await tx.CommitAsync();

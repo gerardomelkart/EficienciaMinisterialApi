@@ -11,7 +11,7 @@ namespace EficienciaMinisterialAPI.Controllers;
 
 [ApiController, Authorize(Roles = "SUPER_USUARIO,CONSULTA,FISCALIA,PRIMER_RESPONDIENTE")]
 [Route("api/informes/detenciones")]
-public sealed class DetencionesController(SqlConnectionFactory factory, CruceRndService rnd) : ControllerBase
+public sealed class DetencionesController(SqlConnectionFactory factory) : ControllerBase
 {
     private UsuarioInfo Usuario => (UsuarioInfo)HttpContext.Items["Usuario"]!;
 
@@ -51,13 +51,13 @@ public sealed class DetencionesController(SqlConnectionFactory factory, CruceRnd
         List<DetencionesExcel.Registro> registros;
         await using(var db = await factory.AbrirAsync())
         {
-            registros = (await db.QueryAsync<DetencionesExcel.Registro>("""
+            registros = (await db.QueryAsync<DetencionesExcel.Registro>($"""
                 SELECT c.institucion Corporacion, r.folio_rnd FolioActual,
                     COALESCE(r.folio_rnd_original,r.folio_rnd) FolioOriginal,
                     r.fecha_detencion Fecha, r.autoridad_puesta Autoridad, r.nombre_detenido Nombre,
                     e.nombre Entidad, COALESCE(f.nombre,r.tipo_fuero) Fuero,
                     r.delito_detencion Delito, c.periodo_inicio Inicio, c.periodo_fin Fin,
-                    r.estado_cruce Estado, r.rnd_coincidencias Coincidencias
+                    r.estado_cruce Estado, {DatosRelacionales.CoincidenciasRnd} Coincidencias
                 """ + " " + Fuente + " " + """
                   AND (@entidad IS NULL OR r.entidad=@entidad)
                   AND (@anio IS NULL OR YEAR(c.periodo_inicio)=@anio)
@@ -70,31 +70,6 @@ public sealed class DetencionesController(SqlConnectionFactory factory, CruceRnd
         var cruces = registros.Select(r => r.Estado == "LOCALIZADO"
             ? JsonSerializer.Deserialize<List<CoincidenciaRnd>>(r.Coincidencias ?? "[]") ?? []
             : new List<CoincidenciaRnd>()).ToArray();
-
-        // Las cargas anteriores conservan sus coincidencias. Completar atributos solo
-        // cuando el registro diario contiene los mismos IDs que se guardaron al cruzar.
-        var anteriores = cruces.SelectMany((lista, indice) => lista
-            .Where(c => !c.IncluyeDetalleDetenciones && !string.IsNullOrWhiteSpace(c.Folio)
-                && !string.IsNullOrWhiteSpace(c.IdDetenido) && !string.IsNullOrWhiteSpace(c.IdDetencion))
-            .Select(c => (indice, c))).GroupBy(x => x.c.Folio).ToArray();
-        foreach(var lote in anteriores.Chunk(2000))
-        {
-            var solicitudes = lote.Select((grupo, fila) => new RegistroCarga(fila + 1, "", grupo.Key,
-                registros[grupo.First().indice].Fecha, "", "", 0, "")).ToArray();
-            var actuales = await rnd.CruzarNormalAsync(solicitudes);
-            for(var fila = 0; fila < lote.Length; fila++)
-            {
-                var coincidencias = actuales.Filas.GetValueOrDefault(fila + 1) ?? [];
-                foreach(var (indice, anterior) in lote[fila])
-                {
-                    var mismos = coincidencias.Where(c => c.IdDetenido == anterior.IdDetenido &&
-                        c.IdDetencion == anterior.IdDetencion && c.IdPuesta == anterior.IdPuesta).ToArray();
-                    if(mismos.Length == 0) continue;
-                    cruces[indice].Remove(anterior);
-                    cruces[indice].AddRange(mismos.Select(c => c with { Metodo = anterior.Metodo }));
-                }
-            }
-        }
 
         var filas = DetencionesExcel.Proyectar(registros, cruces).Take(XLHelper.MaxRowNumber).ToList();
         if(filas.Count >= XLHelper.MaxRowNumber)

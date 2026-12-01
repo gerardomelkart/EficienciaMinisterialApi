@@ -72,7 +72,7 @@ public sealed class InformePrimerRespondienteRepository(SqlConnectionFactory fac
                 i.nombre AS Corporacion, r.folio_rnd AS FolioRnd, r.fecha_detencion AS FechaDetencion,
                 r.nombre_detenido AS NombreDetenido, e.nombre AS Entidad, r.autoridad_puesta AS AutoridadPuesta,
                 COALESCE(f.nombre, r.tipo_fuero, '') AS Fuero, r.estado_cruce AS EstadoCruce,
-                r.duplicado AS Duplicado, r.rnd_fecha_fuente AS FechaFuente, c.id AS OrdenCarga, r.fila AS OrdenFila{(incluirCruces ? ", r.rnd_coincidencias AS Coincidencias" : "")}
+                r.duplicado AS Duplicado, r.rnd_fecha_fuente AS FechaFuente, c.id AS OrdenCarga, r.fila AS OrdenFila{(incluirCruces ? $", {DatosRelacionales.CoincidenciasRnd} AS Coincidencias" : "")}
             INTO #informe
             FROM primer_respondiente.carga c
             JOIN primer_respondiente.registro r ON r.id_carga = c.id

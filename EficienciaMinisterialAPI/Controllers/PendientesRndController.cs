@@ -5,7 +5,6 @@ using EficienciaMinisterialAPI.Models;
 using EficienciaMinisterialAPI.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System.Text.Json;
 
 namespace EficienciaMinisterialAPI.Controllers;
 
@@ -130,6 +129,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
 
         var entidades = new HashSet<byte>();
         var localizados = 0;
+        var crucesGuardados = new List<(long Registro, List<CoincidenciaRnd> Cruces)>();
         for(var i = 0; i < correcciones.Count; i++)
         {
             var fila = correcciones[i];
@@ -146,10 +146,12 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
             await db.ExecuteAsync("""
                 UPDATE primer_respondiente.registro SET folio_rnd_original=COALESCE(folio_rnd_original,folio_rnd),folio_rnd=@Folio,nombre_detenido=@Nombre,fecha_detencion=@Fecha,
                     estado_cruce=@estado,rnd_tabla=@Tabla,rnd_fecha_fuente=@FechaFuente,
-                    rnd_consultado_utc=SYSUTCDATETIME(),rnd_coincidencias=@coincidencias
+                    rnd_consultado_utc=SYSUTCDATETIME()
                 WHERE id=@Id;
                 """, new { fila.Id, fila.Folio, fila.Nombre, fila.Fecha, estado, resultado.Tabla,
-                    resultado.FechaFuente, coincidencias = JsonSerializer.Serialize(cruces) }, tx);
+                    resultado.FechaFuente }, tx);
+            await db.ExecuteAsync("DELETE primer_respondiente.coincidencia_rnd WHERE registro=@Id", new { fila.Id }, tx);
+            crucesGuardados.Add((fila.Id, cruces));
             if(cruces.Count > 0)
             {
                 localizados++;
@@ -175,6 +177,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
             FROM primer_respondiente.registro r JOIN primer_respondiente.carga c ON c.id=r.id_carga
             WHERE c.estado='CONFIRMADA' AND c.vigente=1;
             """, transaction: tx);
+        await DatosRelacionales.GuardarCrucesAsync(db, (Microsoft.Data.SqlClient.SqlTransaction)tx, crucesGuardados);
         await db.ExecuteAsync("INSERT seguridad.bitacora(id_usuario,accion,id_carga) VALUES(@Id,'RECRUZAR_PENDIENTES_RND',@idCarga)",
             new { Usuario.Id, idCarga = id }, tx);
         await tx.CommitAsync();

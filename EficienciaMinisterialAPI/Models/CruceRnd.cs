@@ -10,7 +10,6 @@ public sealed record CoincidenciaRnd(string Folio, string IdDetenido, string IdD
     public string? Nacionalidad { get; init; }
     public string? Delito { get; init; }
     public string[] Instituciones { get; init; } = Array.Empty<string>();
-    public bool IncluyeDetalleDetenciones { get; init; }
 }
 public sealed record ResultadoCruceRnd(string Tabla, DateTime FechaFuente,
     Dictionary<int, List<CoincidenciaRnd>> Filas)

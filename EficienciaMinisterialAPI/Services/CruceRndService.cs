@@ -28,8 +28,6 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
         return normal with { Administrativas = administrativas.Filas, TablaFa = administrativas.Tabla };
     }
 
-    public Task<ResultadoCruceRnd> CruzarNormalAsync(IReadOnlyList<RegistroCarga> registros) => CruzarSerieAsync(registros, false);
-
     private async Task<ResultadoCruceRnd> CruzarSerieAsync(IReadOnlyList<RegistroCarga> registros, bool fa)
     {
         var reloj = Stopwatch.StartNew();
@@ -200,7 +198,7 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
                     {
                         Edad = detalle.Edad, FechaNacimiento = detalle.FechaNacimiento, Sexo = detalle.Sexo,
                         Nacionalidad = detalle.Nacionalidad, Delito = delitos.Length == 0 ? null : string.Join("; ", delitos),
-                        Instituciones = instituciones, IncluyeDetalleDetenciones = true
+                        Instituciones = instituciones
                     };
                 }).ToList());
         await tx.CommitAsync();

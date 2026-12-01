@@ -1,4 +1,3 @@
-using System.Text.Json;
 using ClosedXML.Excel;
 using Dapper;
 using EficienciaMinisterialAPI.Data;
@@ -16,12 +15,15 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
     private bool Nacional => Usuario.Rol == "SUPER_USUARIO" || Usuario.Ambito == "NACIONAL";
     private object Alcance(DateTime? inicio=null, byte? entidad=null, string? corporacion=null, int? anio=null, int? mes=null, int? quincena=null) => new { nacional=Nacional, asignada=Usuario.Entidad,
         institucion=Usuario.Institucion, inicio=inicio?.Date, entidad, corporacion, anio, mes, quincena };
-    private const string Fuente = """
+    private const string Uniones = """
         FROM primer_respondiente.carga c JOIN primer_respondiente.registro r ON c.id=r.id_carga
         JOIN catalogo.entidad e ON e.id=r.entidad JOIN catalogo.institucion i ON i.codigo=c.institucion
+        """;
+    private const string AlcanceSql = """
         WHERE c.estado='CONFIRMADA' AND c.vigente=1 AND c.reabierta=0 AND (@nacional=1 OR r.entidad=@asignada)
         AND (@institucion IS NULL OR c.institucion=@institucion)
         """;
+    private const string Fuente = Uniones + " " + AlcanceSql;
     [HttpGet("catalogos")]
     public async Task<IActionResult> Catalogos()
     {
@@ -48,8 +50,9 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
     {
         await using var db = await factory.AbrirAsync();
         var filas = await db.QueryAsync<FilaTablero>(
-            "SELECT i.codigo AS Codigo, i.nombre AS Corporacion, r.rnd_coincidencias AS Coincidencias " +
-            Fuente + " " + """
+            "SELECT i.codigo AS Codigo, i.nombre AS Corporacion, m.id_detenido IdDetenido, " +
+            "m.id_detencion IdDetencion, m.entidad Entidad, m.municipio Municipio, m.fecha_detencion FechaDetencion " +
+            Uniones + " JOIN primer_respondiente.coincidencia_rnd m ON m.registro=r.id " + AlcanceSql + " " + """
              AND r.estado_cruce='LOCALIZADO'
              AND (@anio IS NULL OR YEAR(c.periodo_inicio)=@anio)
              AND (@mes IS NULL OR MONTH(c.periodo_inicio)=@mes)
@@ -59,12 +62,9 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
             """, new { nacional=Nacional, asignada=Usuario.Entidad, institucion=Usuario.Institucion,
                 anio, mes, quincena, entidad }, commandTimeout: 180);
 
-        var detenidos = filas.SelectMany(fila =>
-            (JsonSerializer.Deserialize<List<CoincidenciaRnd>>(fila.Coincidencias ?? "[]") ?? [])
-                .Where(c => c.FechaDetencion.HasValue && !string.IsNullOrWhiteSpace(c.IdDetenido)
-                    && !string.IsNullOrWhiteSpace(c.IdDetencion))
-                .Select(c => new { fila.Codigo, fila.Corporacion, Cruce = c }))
-            .DistinctBy(f => (f.Codigo, f.Cruce.IdDetenido.Trim(), f.Cruce.IdDetencion.Trim()));
+        var detenidos = filas.Where(f => f.FechaDetencion.HasValue && !string.IsNullOrWhiteSpace(f.IdDetenido)
+                && !string.IsNullOrWhiteSpace(f.IdDetencion))
+            .DistinctBy(f => (f.Codigo, f.IdDetenido.Trim(), f.IdDetencion.Trim()));
 
         var resumen = detenidos.GroupBy(f => (Corporacion: f.Codigo switch
             {
@@ -73,9 +73,9 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
                 "SSPC" => "SSPC",
                 _ => f.Corporacion
             },
-            Entidad: f.Cruce.Entidad?.Trim().ToUpperInvariant() ?? "",
-            Municipio: f.Cruce.Municipio?.Trim().ToUpperInvariant() ?? "",
-            Fecha: f.Cruce.FechaDetencion!.Value.Date))
+            Entidad: f.Entidad?.Trim().ToUpperInvariant() ?? "",
+            Municipio: f.Municipio?.Trim().ToUpperInvariant() ?? "",
+            Fecha: f.FechaDetencion!.Value.Date))
             .OrderBy(g => g.Key.Corporacion).ThenBy(g => g.Key.Entidad)
             .ThenBy(g => g.Key.Municipio).ThenBy(g => g.Key.Fecha).ToList();
 
@@ -111,7 +111,11 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
     {
         public string Codigo { get; set; } = "";
         public string Corporacion { get; set; } = "";
-        public string? Coincidencias { get; set; }
+        public string IdDetenido { get; set; } = "";
+        public string IdDetencion { get; set; } = "";
+        public string? Entidad { get; set; }
+        public string? Municipio { get; set; }
+        public DateTime? FechaDetencion { get; set; }
     }
 
     [HttpGet]
@@ -119,13 +123,13 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
     {
         if((inicio is null && anio is null) || anio is < 1 or > 9999 || mes is < 1 or > 12 || quincena is < 1 or > 2 || (!Nacional && entidad.HasValue && entidad!=Usuario.Entidad)) return BadRequest();
         await using var db=await factory.AbrirAsync();
-        var registros=await db.QueryAsync<SeguimientoExcel.Fila>("""
+        var registros=await db.QueryAsync<SeguimientoExcel.Fila>($"""
             WITH base AS (SELECT r.id,c.folio Entrega,r.folio_rnd Folio,r.nombre_detenido Nombre,r.fecha_detencion Fecha,
-                e.nombre Entidad,i.nombre Corporacion,r.estado_cruce Cruce,r.rnd_coincidencias Coincidencias,r.fila
-            """+" "+Fuente+" AND (@inicio IS NULL OR c.periodo_inicio=@inicio) AND (@anio IS NULL OR YEAR(c.periodo_inicio)=@anio) AND (@mes IS NULL OR MONTH(c.periodo_inicio)=@mes) AND (@quincena IS NULL OR CASE WHEN DAY(c.periodo_inicio)<=15 THEN 1 ELSE 2 END=@quincena) AND (@entidad IS NULL OR r.entidad=@entidad) AND (@corporacion IS NULL OR c.institucion=@corporacion)) "+"""
+                e.nombre Entidad,i.nombre Corporacion,r.estado_cruce Cruce,{DatosRelacionales.CoincidenciasRnd} Coincidencias,r.fila
+            """+" "+Fuente+" AND (@inicio IS NULL OR c.periodo_inicio=@inicio) AND (@anio IS NULL OR YEAR(c.periodo_inicio)=@anio) AND (@mes IS NULL OR MONTH(c.periodo_inicio)=@mes) AND (@quincena IS NULL OR CASE WHEN DAY(c.periodo_inicio)<=15 THEN 1 ELSE 2 END=@quincena) AND (@entidad IS NULL OR r.entidad=@entidad) AND (@corporacion IS NULL OR c.institucion=@corporacion)) "+$"""
             SELECT b.*, f.folio FolioFiscalia,f.datos Datos
             FROM base b OUTER APPLY (
-                SELECT TOP (1) CONCAT('EM-FIS-',YEAR(t.inicio),'-',t.id) folio,s.datos
+                SELECT TOP (1) CONCAT('EM-FIS-',YEAR(t.inicio),'-',t.id) folio,{DatosRelacionales.RespuestaFiscalia} datos
                 FROM fiscalia.respuesta s JOIN fiscalia.entrega t ON s.entrega=t.id
                 WHERE s.registro=b.id AND t.vigente=1 AND t.reabierta=0 AND (@nacional=1 OR t.entidad=@asignada OR t.entidad IS NULL)
                 ORDER BY CASE WHEN t.entidad IS NULL THEN 1 ELSE 0 END, t.id DESC
