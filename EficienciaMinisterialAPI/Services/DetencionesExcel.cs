@@ -30,7 +30,6 @@ public static class DetencionesExcel
         public string? Nombre { get; set; }
         public string? Entidad { get; set; }
         public string? Fuero { get; set; }
-        public string? Delito { get; set; }
         public DateTime Inicio { get; set; }
         public DateTime Fin { get; set; }
         public string? Estado { get; set; }
@@ -60,7 +59,7 @@ public static class DetencionesExcel
                 var limpio = Limpiar(c?.Delito);
                 yield return
                 [
-                    r.Corporacion, r.FolioOriginal, r.Fecha, r.Autoridad, r.Nombre, r.Entidad, r.Fuero, r.Delito,
+                    r.Corporacion, r.FolioOriginal, r.Fecha, r.Autoridad, r.Nombre, r.Entidad, r.Fuero, null,
                     r.Inicio.ToString("dd", cultura) + " al " + r.Fin.ToString("dd MMMM yyyy", cultura),
                     c?.Folio, porNombre ? c?.Folio : null, categoria, c == null ? "no" : "si",
                     c?.IdDetenido, c?.IdDetencion, c?.FechaDetencion,

@@ -56,7 +56,7 @@ public sealed class DetencionesController(SqlConnectionFactory factory) : Contro
                     COALESCE(r.folio_rnd_original,r.folio_rnd) FolioOriginal,
                     r.fecha_detencion Fecha, r.autoridad_puesta Autoridad, r.nombre_detenido Nombre,
                     e.nombre Entidad, COALESCE(f.nombre,r.tipo_fuero) Fuero,
-                    r.delito_detencion Delito, c.periodo_inicio Inicio, c.periodo_fin Fin,
+                    c.periodo_inicio Inicio, c.periodo_fin Fin,
                     r.estado_cruce Estado, {DatosRelacionales.CoincidenciasRnd} Coincidencias
                 """ + " " + Fuente + " " + """
                   AND (@entidad IS NULL OR r.entidad=@entidad)
