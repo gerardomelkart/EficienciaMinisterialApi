@@ -9,7 +9,7 @@ using EficienciaMinisterialAPI.Models;
 namespace EficienciaMinisterialAPI.Services;
 public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga limites, ILogger<ExcelCargaService> logger)
 {
-    public static readonly string[] Encabezados = ["CORPORACION", "FOLIO_RND", "FECHA_DETENCION", "AUTORIDAD_EN_DONDE_SE_HIZO_LA_PUESTA", "NOMBRE_DETENIDO", "ENTIDAD_DETENCION", "TIPO_FUERO"];
+    public static readonly string[] Encabezados = ["CORPORACION", "FOLIO_RND", "FECHA_DETENCION", "AUTORIDAD_EN_DONDE_SE_HIZO_LA_PUESTA", "NOMBRE_DETENIDO", "ENTIDAD_DETENCION", "TIPO_FUERO", "DELITO_DETENCION"];
 
     public static string Normalizar(string valor)
     {
@@ -35,6 +35,7 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
             hoja.Cell(fila, 5).Value = registro.NombreDetenido;
             hoja.Cell(fila, 6).Value = registro.Entidad;
             hoja.Cell(fila, 7).Value = registro.TipoFuero;
+            hoja.Cell(fila, 8).Value = registro.DelitoDetencion ?? "";
             fila++;
         }
         hoja.Column(3).Style.DateFormat.Format = "dd/mm/yyyy";
@@ -116,7 +117,8 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
             errores.Add(new(1, "ESTRUCTURA", "No se encontró una hoja con los encabezados de la plantilla."));
             return (registros, errores, avisos);
         }
-        for(var columna = 1; columna <= Encabezados.Length; columna++)
+        var cantidadColumnas = hoja.Cell(1, 8).IsEmpty() ? 7 : Encabezados.Length;
+        for(var columna = 1; columna <= cantidadColumnas; columna++)
         {
             if(hoja.Cell(1, columna).GetString().Trim() != Encabezados[columna - 1])
             {
@@ -136,13 +138,13 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
         var folios = new HashSet<string>();
         for(var fila = 2; fila <= ultima; fila++)
         {
-            if(Enumerable.Range(1, 7).All(c => hoja.Cell(fila, c).IsEmpty()))
+            if(Enumerable.Range(1, cantidadColumnas).All(c => hoja.Cell(fila, c).IsEmpty()))
             {
                 continue;
             }
             var anteriores = errores.Count;
-            var valores = Enumerable.Range(1, 7).Select(c => hoja.Cell(fila, c).GetString().Trim()).ToArray();
-            for(var i = 0; i < 7; i++)
+            var valores = Enumerable.Range(1, cantidadColumnas).Select(c => hoja.Cell(fila, c).GetString().Trim()).ToArray();
+            for(var i = 0; i < cantidadColumnas; i++)
             {
                 if(hoja.Cell(fila, i + 1).HasFormula)
                 {
@@ -218,6 +220,12 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
             {
                 errores.Add(new(fila, "LONGITUD", "Autoridad: máximo 500 caracteres. Nombre: máximo 300."));
             }
+            var delito = valores.ElementAtOrDefault(7);
+            if(delito?.Length > 500)
+                errores.Add(new(fila, "DELITO_DETENCION", "Máximo 500 caracteres."));
+            var folioOriginal = hoja.Cell(fila, 2).GetString();
+            if(folioOriginal.Length > 40 && folio.Length <= 40)
+                errores.Add(new(fila, "FOLIO_RND", "Máximo 40 caracteres en el valor informado."));
             for(var indice = anteriores; indice < errores.Count; indice++)
             {
                 var columna = Array.IndexOf(Encabezados, errores[indice].Campo);
@@ -227,7 +235,7 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
             }
             if(errores.Count == anteriores)
             {
-                registros.Add(new(fila, corporacion!, folio, fecha.Date, valores[3], valores[4], entidad, fuero));
+                registros.Add(new(fila, corporacion!, folio, fecha.Date, valores[3], valores[4], entidad, fuero, delito, folioOriginal));
             }
         }
         if(registros.Count == 0 && errores.Count == 0)

@@ -28,6 +28,8 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
         return normal with { Administrativas = administrativas.Filas, TablaFa = administrativas.Tabla };
     }
 
+    public Task<ResultadoCruceRnd> CruzarNormalAsync(IReadOnlyList<RegistroCarga> registros) => CruzarSerieAsync(registros, false);
+
     private async Task<ResultadoCruceRnd> CruzarSerieAsync(IReadOnlyList<RegistroCarga> registros, bool fa)
     {
         var reloj = Stopwatch.StartNew();
@@ -83,7 +85,16 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
         CampoOpcional("Municipio", "MUNICIPIO_DETENCION", "MUNICIPIO");
         CampoOpcional("Autoridad", "AUTORIDAD_PUESTA_DISPOSICION", "AUTORIDAD_PUESTA", "AUTORIDAD_DISPOSICION");
         CampoOpcional("Motivo", "MOTIVO_DETENCION");
-        CampoOpcional("Tipo", "TIPO_DETENCION");
+        CampoOpcional("Tipo", "DESCRIPCION_DETENCION", "TIPO_DETENCION");
+        CampoOpcional("Edad", "EDAD");
+        campos.Add(columnas.Contains("FECHA_NACIMIENTO")
+            ? "TRY_CONVERT(datetime2, [FECHA_NACIMIENTO]) AS FechaNacimiento"
+            : "CAST(NULL AS datetime2) AS FechaNacimiento");
+        CampoOpcional("Sexo", "SEXO");
+        CampoOpcional("Nacionalidad", "NOMBRE_NACIONALIDAD", "NACIONALIDAD");
+        CampoOpcional("Delito", "DELITO");
+        CampoOpcional("Institucion", "INSTITUCION");
+        CampoOpcional("InstitucionOficial", "INSTITUCION_1");
         var fuenteSql = $"SELECT {string.Join(", ", campos)} FROM [dbo].[{tabla}]";
         var filtroAdministrativas = fa ? "1 = 1" : "r.FOLIO_DETENIDO NOT LIKE '%/IA/%' AND r.FOLIO_DETENIDO NOT LIKE '%/AI/%'";
         // #solicitud vive sólo en tempdb para esta conexión; no escribe tablas de RND.
@@ -128,7 +139,9 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
                 TRY_CONVERT(datetime2, r.FECHA_DETENCION) AS FechaDetencion,
                 COALESCE(r.ENTIDAD_DETENCION, '') AS Entidad,
                 COALESCE(r.NOMBRE_FISCALIA, '') AS Fiscalia, COALESCE(r.NOMBRE_FUERO, '') AS Fuero,
-                r.Municipio, r.Autoridad, r.Motivo, r.Tipo, CAST(@porFolio AS bit) AS PorFolio
+                r.Municipio, r.Autoridad, r.Motivo, r.Tipo, r.Edad,
+                r.FechaNacimiento,
+                r.Sexo, r.Nacionalidad, r.Delito, r.Institucion, r.InstitucionOficial, CAST(@porFolio AS bit) AS PorFolio
             """;
         var preparacionMs = reloj.ElapsedMilliseconds;
         logger.LogInformation("Cruce {Tabla}: preparación {Ms} ms; iniciando búsqueda por folio", tabla, preparacionMs);
@@ -172,8 +185,24 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
         logger.LogInformation("Cruce {Tabla}: nombres {Ms} ms; total {TotalMs} ms", tabla, reloj.ElapsedMilliseconds - folioMs, reloj.ElapsedMilliseconds);
         await db.ExecuteAsync("DROP TABLE #solicitud;", transaction: tx);
         var filas = candidatos.GroupBy(c => c.Fila).ToDictionary(g => g.Key,
-            g => g.Select(c => new CoincidenciaRnd(c.Folio, c.IdDetenido, c.IdDetencion, c.IdPuesta,
-                c.NombrePr, c.NombreMp, c.FechaDetencion, c.Entidad, c.Fiscalia, c.Fuero, c.PorFolio ? "Folio" : "Nombre PR + fecha", c.Municipio, c.Autoridad, c.Motivo, c.Tipo)).Distinct().ToList());
+            g => g.GroupBy(c => new CoincidenciaRnd(c.Folio, c.IdDetenido, c.IdDetencion, c.IdPuesta,
+                c.NombrePr, c.NombreMp, c.FechaDetencion, c.Entidad, c.Fiscalia, c.Fuero,
+                c.PorFolio ? "Folio" : "Nombre PR + fecha", c.Municipio, c.Autoridad, c.Motivo, c.Tipo))
+                .Select(grupo =>
+                {
+                    var detalle = grupo.First();
+                    var delitos = grupo.Select(c => c.Delito?.Trim()).OfType<string>()
+                        .Where(v => v.Length > 0).Distinct().Order(StringComparer.Ordinal).ToArray();
+                    var instituciones = grupo.SelectMany(c => new[] { c.Institucion, c.InstitucionOficial })
+                        .OfType<string>().Where(v => !string.IsNullOrWhiteSpace(v))
+                        .Distinct().Order(StringComparer.Ordinal).ToArray();
+                    return grupo.Key with
+                    {
+                        Edad = detalle.Edad, FechaNacimiento = detalle.FechaNacimiento, Sexo = detalle.Sexo,
+                        Nacionalidad = detalle.Nacionalidad, Delito = delitos.Length == 0 ? null : string.Join("; ", delitos),
+                        Instituciones = instituciones, IncluyeDetalleDetenciones = true
+                    };
+                }).ToList());
         await tx.CommitAsync();
         logger.LogInformation("Cruce RND con {Tabla}: filas {Filas}; por folio {PorFolio}; por nombre PR y fecha {PorNombre}; sin coincidencia {SinCoincidencia}",
             tabla, registros.Count, filas.Count(f => f.Value.Any(c => c.Metodo == "Folio")),
@@ -213,6 +242,13 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
         public string? Autoridad { get; set; }
         public string? Motivo { get; set; }
         public string? Tipo { get; set; }
+        public string? Edad { get; set; }
+        public DateTime? FechaNacimiento { get; set; }
+        public string? Sexo { get; set; }
+        public string? Nacionalidad { get; set; }
+        public string? Delito { get; set; }
+        public string? Institucion { get; set; }
+        public string? InstitucionOficial { get; set; }
         public bool PorFolio { get; set; }
         public string Folio { get; set; } = "";
         public string IdDetenido { get; set; } = "";

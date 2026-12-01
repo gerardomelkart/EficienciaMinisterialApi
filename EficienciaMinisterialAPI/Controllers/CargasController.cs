@@ -24,10 +24,10 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
         {
             hoja.Cell(1, i + 1).Value = ExcelCargaService.Encabezados[i];
         }
-        hoja.Range("A1:G1").Style.Fill.BackgroundColor = XLColor.FromHtml("#691c32");
-        hoja.Range("A1:G1").Style.Font.FontColor = XLColor.White;
-        hoja.Range("A1:G1").Style.Font.Bold = true;
-        hoja.Range("A1:G1").Style.Alignment.WrapText = true;
+        hoja.Range("A1:H1").Style.Fill.BackgroundColor = XLColor.FromHtml("#691c32");
+        hoja.Range("A1:H1").Style.Font.FontColor = XLColor.White;
+        hoja.Range("A1:H1").Style.Font.Bold = true;
+        hoja.Range("A1:H1").Style.Alignment.WrapText = true;
         hoja.Row(1).Height = 45;
         hoja.Columns().Width = 28;
         hoja.Column(4).Width = 45;
@@ -37,7 +37,7 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
         var diccionario = libro.AddWorksheet("Diccionario");
         diccionario.Cell(1, 1).Value = "Campo";
         diccionario.Cell(1, 2).Value = "Regla de esta entrega";
-        string[] reglas = ["Corporación obligatoria. Debe corresponder al acceso elegido.", "Opcional si hay nombre. Sin IA/AI. La nomenclatura inválida requiere búsqueda por nombre en RND.", "Obligatoria. Fecha de Excel, no texto. Puede ser anterior al periodo de entrega.", "Opcional, máximo 500 caracteres.", "Opcional si hay folio; máximo 300 caracteres.", "Obligatoria, dentro del alcance del usuario.", "Opcional. Consulte la hoja Catálogos para los valores vigentes."];
+        string[] reglas = ["Corporación obligatoria. Debe corresponder al acceso elegido.", "Opcional si hay nombre. Sin IA/AI. La nomenclatura inválida requiere búsqueda por nombre en RND.", "Obligatoria. Fecha de Excel, no texto. Puede ser anterior al periodo de entrega.", "Opcional, máximo 500 caracteres.", "Opcional si hay folio; máximo 300 caracteres.", "Obligatoria, dentro del alcance del usuario.", "Opcional. Consulte la hoja Catálogos para los valores vigentes.", "Opcional. Delito informado por Primer Respondiente, máximo 500 caracteres."];
         for(var i = 0; i < reglas.Length; i++)
         {
             diccionario.Cell(i + 2, 1).Value = ExcelCargaService.Encabezados[i];

@@ -93,10 +93,12 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
         datos.Columns.Add("nombre_detenido", typeof(string));
         datos.Columns.Add("entidad", typeof(byte));
         datos.Columns.Add("tipo_fuero", typeof(string));
+        datos.Columns.Add("delito_detencion", typeof(string));
+        datos.Columns.Add("folio_rnd_original", typeof(string));
         foreach(var registro in registros)
         {
             datos.Rows.Add(idCarga, registro.Fila, registro.Corporacion, registro.FolioRnd, registro.FechaDetencion,
-                registro.AutoridadPuesta, registro.NombreDetenido, registro.Entidad, registro.TipoFuero);
+                registro.AutoridadPuesta, registro.NombreDetenido, registro.Entidad, registro.TipoFuero, registro.DelitoDetencion, registro.FolioRndOriginal);
         }
         return datos;
     }
@@ -317,7 +319,7 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
         return await db.QueryAsync<RegistroDescarga>($"""
             SELECT r.corporacion, r.folio_rnd AS FolioRnd, r.fecha_detencion AS FechaDetencion,
                 r.autoridad_puesta AS AutoridadPuesta, r.nombre_detenido AS NombreDetenido,
-                e.nombre AS Entidad, COALESCE(f.nombre, r.tipo_fuero) AS TipoFuero
+                e.nombre AS Entidad, COALESCE(f.nombre, r.tipo_fuero) AS TipoFuero, r.delito_detencion AS DelitoDetencion
             FROM primer_respondiente.registro r
             JOIN primer_respondiente.carga c ON c.id = r.id_carga
             JOIN catalogo.entidad e ON e.id = r.entidad

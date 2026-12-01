@@ -144,7 +144,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
                 """, fila, tx);
             if(duplicado > 0) return Conflict(new { mensaje = $"La referencia {fila.Id} coincide con un registro de otra quincena." });
             await db.ExecuteAsync("""
-                UPDATE primer_respondiente.registro SET folio_rnd=@Folio,nombre_detenido=@Nombre,fecha_detencion=@Fecha,
+                UPDATE primer_respondiente.registro SET folio_rnd_original=COALESCE(folio_rnd_original,folio_rnd),folio_rnd=@Folio,nombre_detenido=@Nombre,fecha_detencion=@Fecha,
                     estado_cruce=@estado,rnd_tabla=@Tabla,rnd_fecha_fuente=@FechaFuente,
                     rnd_consultado_utc=SYSUTCDATETIME(),rnd_coincidencias=@coincidencias
                 WHERE id=@Id;

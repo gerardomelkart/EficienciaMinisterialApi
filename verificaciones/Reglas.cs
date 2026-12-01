@@ -1,4 +1,5 @@
 #:project ../EficienciaMinisterialAPI/EficienciaMinisterialAPI.csproj
+using System.Data;
 using ClosedXML.Excel;
 using EficienciaMinisterialAPI.Models;
 using EficienciaMinisterialAPI.Services;
@@ -305,9 +306,9 @@ Probar("Lote conserva todas las filas, duplicados y campos", () =>
 {
     var id = Guid.NewGuid();
     var registros = Enumerable.Range(2, 2000).Select(f => new RegistroCarga(f, "SEDENA", "FOLIO REPETIDO", new DateTime(2026, 10, 5), "Autoridad de prueba", "Persona de prueba", 9, "FC")).ToList();
-    registros.Add(new(2002, "SEDENA", "", new DateTime(2025, 6, 1), "", "Persona sin folio", 9, ""));
+    registros.Add(new(2002, "SEDENA", "", new DateTime(2025, 6, 1), "", "Persona sin folio", 9, "", "Delito informado", ""));
     using var datos = CargaRepository.PrepararRegistros(id, registros);
-    Ver(datos.Rows.Count == 2001 && datos.Columns.Count == 9, "Se perdieron filas o columnas");
+    Ver(datos.Rows.Count == 2001 && datos.Columns.Count == 11, "Se perdieron filas o columnas");
     for(var indice = 0; indice < registros.Count; indice++)
     {
         var fila = datos.Rows[indice];
@@ -316,7 +317,9 @@ Probar("Lote conserva todas las filas, duplicados y campos", () =>
             && (string)fila["corporacion"] == esperado.Corporacion && (string)fila["folio_rnd"] == esperado.FolioRnd
             && (DateTime)fila["fecha_detencion"] == esperado.FechaDetencion && (string)fila["autoridad_puesta"] == esperado.AutoridadPuesta
             && (string)fila["nombre_detenido"] == esperado.NombreDetenido && (byte)fila["entidad"] == esperado.Entidad
-            && (string)fila["tipo_fuero"] == esperado.TipoFuero, "Se alteró un campo en el lote");
+            && (string)fila["tipo_fuero"] == esperado.TipoFuero
+            && fila.Field<string?>("delito_detencion") == esperado.DelitoDetencion
+            && fila.Field<string?>("folio_rnd_original") == esperado.FolioRndOriginal, "Se alteró un campo en el lote");
     }
 });
 Probar("Acuse PDF previo y definitivo se generan en memoria", () =>
