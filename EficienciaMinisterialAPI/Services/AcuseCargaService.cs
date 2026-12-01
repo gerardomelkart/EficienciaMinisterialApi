@@ -28,34 +28,20 @@ public sealed class AcuseCargaService
         var fechaUtc = DateTime.SpecifyKind(carga.ConfirmadoUtc ?? carga.CreadoUtc, DateTimeKind.Utc);
         var fecha = TimeZoneInfo.ConvertTimeFromUtc(fechaUtc, TimeZoneInfo.FindSystemTimeZoneById("Central Standard Time (Mexico)"));
         doc.NuevaPagina();
-        doc.Texto(fecha.ToString("dd 'de' MMMM 'de' yyyy, HH:mm", Cultura) + " h, Ciudad de México", Derecha, 698, 10, derecha: true);
-        doc.y = 658;
-        doc.Parrafo(doc.previo ? "VISTA PREVIA DEL ACUSE" : "ACUSE DE RECEPCIÓN DE INFORMACIÓN", 15, 22);
-        doc.y -= 12;
-        doc.Parrafo("Primer Respondiente - Eficiencia Ministerial", 12, 18);
-        doc.y -= 16;
+        doc.Texto(doc.previo ? "VISTA PREVIA DEL ACUSE POR PERIODO" : "ACUSE DE RECEPCIÓN POR PERIODO",
+            Izquierda, 681, 17, negrita: true);
+        doc.y = 650;
+        doc.Parrafo($"Quincena: {carga.PeriodoInicio:dd/MM/yyyy} al {carga.PeriodoFin:dd/MM/yyyy}", 12, 18);
         doc.Parrafo(doc.previo
-            ? "El archivo fue validado. Revise las observaciones antes de confirmar la entrega. Este documento previo no acredita su recepción definitiva ni asigna un folio."
-            : "Se hace constar la recepción de la información de detenciones presentada por la institución indicada, correspondiente al periodo de entrega que se detalla a continuación.", 11, 16);
-        doc.y -= 20;
-        foreach(var dato in new[]
-        {
-            ("Folio", carga.Folio ?? "Sin asignar - pendiente de confirmación"),
-            ("Institución", carga.Institucion),
-            ("Periodo de entrega", $"{carga.PeriodoInicio:dd/MM/yyyy} al {carga.PeriodoFin:dd/MM/yyyy}"),
-            ("Archivo presentado", carga.NombreArchivo),
-            ("Registros", carga.TotalRegistros.ToString("N0", Cultura)),
-            (doc.previo ? "Validación (hora de México)" : "Recepción (hora de México)", fecha.ToString("dd/MM/yyyy HH:mm:ss", Cultura))
-        })
-        {
-            doc.Texto(dato.Item1, Izquierda, doc.y, 10, negrita: true);
-            doc.y -= 18;
-            doc.Parrafo(dato.Item2, 11, 16);
-            doc.y -= 16;
-        }
-        doc.Linea(doc.y + 5);
-        doc.y -= 16;
-        doc.Parrafo("El cruce con RND está pendiente. Este comprobante no acredita la localización de los registros en RND ni su envío a fiscalías.", 10, 15);
+            ? "Entrega pendiente de confirmación. El folio se asignará al confirmar."
+            : "Se recibió la información de detenciones de la institución indicada.", 10, 15);
+        doc.EncabezadoDetalle("Primer respondiente");
+        doc.FilaDetalle("Folio de entrega", carga.Folio ?? "Pendiente de confirmación");
+        doc.FilaDetalle("Institución", carga.Institucion);
+        doc.FilaDetalle("Archivo presentado", carga.NombreArchivo);
+        doc.FilaDetalle(doc.previo ? "Validación (hora de México)" : "Confirmación (hora de México)",
+            fecha.ToString("dd/MM/yyyy HH:mm:ss", Cultura));
+        doc.FilaDetalle("Total de registros", carga.TotalRegistros.ToString("N0", Cultura));
         return doc.Generar();
     }
 
@@ -103,11 +89,7 @@ public sealed class AcuseCargaService
         doc.Parrafo("Los totales corresponden a las entregas vigentes al momento de generar este acuse.", 10, 15);
         foreach(var grupo in entregas.GroupBy(e => e.Modulo))
         {
-            if(doc.y < 155) doc.NuevaPagina();
-            doc.y -= 22;
-            doc.contenido.Append(FormattableString.Invariant($"0.72 0.72 0.72 rg 54 {doc.y-7:0.##} 504 23 re f\n"));
-            doc.Texto(grupo.Key, Izquierda + 10, doc.y + 1, 12, negrita: true);
-            doc.y -= 24;
+            doc.EncabezadoDetalle(grupo.Key);
             foreach(var entrega in grupo)
             {
                 var fiscalia = entrega.Modulo == "Fiscalía";
@@ -127,6 +109,15 @@ public sealed class AcuseCargaService
             }
         }
         return doc.Generar();
+    }
+
+    private void EncabezadoDetalle(string titulo)
+    {
+        if(y < 155) NuevaPagina();
+        y -= 22;
+        contenido.Append(FormattableString.Invariant($"0.72 0.72 0.72 rg 54 {y-7:0.##} 504 23 re f\n"));
+        Texto(titulo, Izquierda + 10, y + 1, 12, negrita: true);
+        y -= 24;
     }
 
     private void FilaDetalle(string etiqueta, string valor)

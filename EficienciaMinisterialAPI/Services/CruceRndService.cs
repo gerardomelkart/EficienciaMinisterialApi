@@ -144,7 +144,8 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
         var preparacionMs = reloj.ElapsedMilliseconds;
         logger.LogInformation("Cruce {Tabla}: preparación {Ms} ms; iniciando búsqueda por folio", tabla, preparacionMs);
         // El hash join evita recorrer la tabla diaria una vez por cada fila del Excel.
-        var candidatos = (await db.QueryAsync<FilaRnd>($"""
+        List<FilaRnd> candidatos = registros.Any(r => !string.IsNullOrWhiteSpace(r.FolioRnd))
+            ? (await db.QueryAsync<FilaRnd>($"""
             {proyeccion}
             INTO #coincidencia
             FROM ({fuenteSql}) r
@@ -155,7 +156,7 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
             DELETE s FROM #solicitud s WHERE EXISTS(SELECT 1 FROM #coincidencia c WHERE c.fila = s.fila);
             SELECT * FROM #coincidencia;
             DROP TABLE #coincidencia;
-            """, new { porFolio = true }, tx, commandTimeout: 180)).ToList();
+            """, new { porFolio = true }, tx, commandTimeout: 180)).ToList() : [];
         var folioMs = reloj.ElapsedMilliseconds;
         var pendientes = await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM #solicitud WHERE nombre <> ''", transaction: tx);
         logger.LogInformation("Cruce {Tabla}: folios {Ms} ms; filas encontradas {Encontradas}; pendientes con nombre {Pendientes}",
@@ -170,6 +171,7 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
                 """, transaction: tx);
             var porNombre = await db.QueryAsync<FilaRnd>($"""
                 {proyeccion}
+                INTO #coincidenciaNombre
                 FROM ({fuenteSql}) r
                 INNER HASH JOIN #solicitud s ON s.nombre <> ''
                     AND TRY_CONVERT(date, r.FECHA_DETENCION) = s.fecha
@@ -177,13 +179,15 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
                 WHERE {filtroAdministrativas}
                     AND r.FECHA_DETENCION >= @Desde AND r.FECHA_DETENCION < @Hasta
                 OPTION(RECOMPILE);
+                DELETE s FROM #solicitud s WHERE EXISTS(SELECT 1 FROM #coincidenciaNombre c WHERE c.fila = s.fila);
+                SELECT * FROM #coincidenciaNombre;
+                DROP TABLE #coincidenciaNombre;
                 """, new { porFolio = false, rango.Desde, rango.Hasta }, tx, commandTimeout: 180);
             candidatos.AddRange(porNombre);
         }
         HashSet<int> nombresConOtraFecha = [];
         if(!fa && pendientes > candidatos.Where(c => !c.PorFolio).Select(c => c.Fila).Distinct().Count())
         {
-            var localizados = candidatos.Select(c => c.Fila).ToHashSet();
             var soloNombre = await db.QueryAsync<int>($"""
                 SELECT DISTINCT s.fila
                 FROM ({fuenteSql}) r
@@ -193,7 +197,7 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
                     AND TRY_CONVERT(date, r.FECHA_DETENCION) <> s.fecha
                 OPTION(RECOMPILE);
                 """, transaction: tx, commandTimeout: 180);
-            nombresConOtraFecha = soloNombre.Where(fila => !localizados.Contains(fila)).ToHashSet();
+            nombresConOtraFecha = soloNombre.ToHashSet();
         }
         logger.LogInformation("Cruce {Tabla}: nombres {Ms} ms; total {TotalMs} ms", tabla, reloj.ElapsedMilliseconds - folioMs, reloj.ElapsedMilliseconds);
         await db.ExecuteAsync("DROP TABLE #solicitud;", transaction: tx);

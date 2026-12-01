@@ -84,7 +84,7 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
 
     [Authorize(Roles = "PRIMER_RESPONDIENTE,SUPER_USUARIO")]
     [HttpPost("cargas/validar")]
-    public async Task<IActionResult> Validar(IFormFile archivo, [FromForm] int idPeriodo, [FromForm] string? institucion = null)
+    public async Task<IActionResult> Validar(IFormFile archivo, [FromForm] int idPeriodo, [FromForm] string? institucion = null, [FromQuery] bool incluirCruces = true)
     {
         if(Usuario.Rol == "SUPER_USUARIO")
         {
@@ -147,20 +147,33 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
                 errores = duplicados, avisos = resultado.Avisos });
         }
         var cruce = await rnd.CruzarAsync(resultado.Registros);
-        var cruces = resultado.Registros.Select(r => CruceRndService.Detallar(r, cruce)).ToList();
-        var detallePorFila = cruces.ToDictionary(c => c.Fila!.Value, c => c.Cruce);
+        var registrosPorFila = resultado.Registros.ToDictionary(r => r.Fila);
+        var detallePorFila = new Dictionary<int, IncidenciaValidacion>();
+        IncidenciaValidacion Detalle(int fila)
+        {
+            if(!detallePorFila.TryGetValue(fila, out var detalle))
+                detallePorFila[fila] = detalle = CruceRndService.Detallar(registrosPorFila[fila], cruce);
+            return detalle;
+        }
+        ErrorFila ConDetalle(ErrorFila error) => registrosPorFila.ContainsKey(error.Fila)
+            ? error with { Cruce = Detalle(error.Fila).Cruce } : error;
+        object Respuesta(bool valido, Guid? idCarga) => new
+        {
+            valido, idCarga, totalRegistros = resultado.Registros.Count,
+            errores = resultado.Errores.Select(ConDetalle).ToArray(),
+            avisos = resultado.Avisos.Select(ConDetalle).ToArray(),
+            cruces = incluirCruces ? resultado.Registros.Select(r => Detalle(r.Fila)).ToArray() : null
+        };
         foreach(var administrativa in cruce.Administrativas)
         {
             resultado.Errores.Add(new(administrativa.Key, "RND_FA",
                 $"Se localizó en la carga diaria de faltas administrativas {cruce.TablaFa}. No es posible reportar esta detención en eficiencia ministerial.",
-                resultado.Registros.First(r => r.Fila == administrativa.Key).NombreDetenido,
-                detallePorFila[administrativa.Key]));
+                registrosPorFila[administrativa.Key].NombreDetenido,
+                Detalle(administrativa.Key).Cruce));
         }
         if(resultado.Errores.Count > 0)
         {
-            return Ok(new { valido = false, idCarga = (Guid?)null, totalRegistros = resultado.Registros.Count,
-                errores = resultado.Errores.Select(e => e with { Cruce = detallePorFila.GetValueOrDefault(e.Fila) }),
-                avisos = resultado.Avisos.Select(e => e with { Cruce = detallePorFila.GetValueOrDefault(e.Fila) }), cruces });
+            return Ok(Respuesta(false, null));
         }
         foreach(var registro in resultado.Registros)
         {
@@ -178,9 +191,7 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
             }
         }
         var id = await cargas.GuardarAsync(Usuario, nombre, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)), idPeriodo, resultado.Registros, cruce);
-        return Ok(new { valido = true, idCarga = id, totalRegistros = resultado.Registros.Count,
-            errores = resultado.Errores.Select(e => e with { Cruce = detallePorFila.GetValueOrDefault(e.Fila) }),
-            avisos = resultado.Avisos.Select(e => e with { Cruce = detallePorFila.GetValueOrDefault(e.Fila) }), cruces });
+        return Ok(Respuesta(true, id));
     }
 
     [Authorize(Roles = "PRIMER_RESPONDIENTE,SUPER_USUARIO")]
