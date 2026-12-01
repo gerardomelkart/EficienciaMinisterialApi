@@ -180,6 +180,21 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
                 """, new { porFolio = false, rango.Desde, rango.Hasta }, tx, commandTimeout: 180);
             candidatos.AddRange(porNombre);
         }
+        HashSet<int> nombresConOtraFecha = [];
+        if(!fa && pendientes > candidatos.Where(c => !c.PorFolio).Select(c => c.Fila).Distinct().Count())
+        {
+            var localizados = candidatos.Select(c => c.Fila).ToHashSet();
+            var soloNombre = await db.QueryAsync<int>($"""
+                SELECT DISTINCT s.fila
+                FROM ({fuenteSql}) r
+                INNER HASH JOIN #solicitud s ON s.nombre <> ''
+                    AND {nombrePrSql} COLLATE Latin1_General_100_CI_AI = s.nombre
+                WHERE {filtroAdministrativas}
+                    AND TRY_CONVERT(date, r.FECHA_DETENCION) <> s.fecha
+                OPTION(RECOMPILE);
+                """, transaction: tx, commandTimeout: 180);
+            nombresConOtraFecha = soloNombre.Where(fila => !localizados.Contains(fila)).ToHashSet();
+        }
         logger.LogInformation("Cruce {Tabla}: nombres {Ms} ms; total {TotalMs} ms", tabla, reloj.ElapsedMilliseconds - folioMs, reloj.ElapsedMilliseconds);
         await db.ExecuteAsync("DROP TABLE #solicitud;", transaction: tx);
         var filas = candidatos.GroupBy(c => c.Fila).ToDictionary(g => g.Key,
@@ -205,7 +220,8 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
         logger.LogInformation("Cruce RND con {Tabla}: filas {Filas}; por folio {PorFolio}; por nombre PR y fecha {PorNombre}; sin coincidencia {SinCoincidencia}",
             tabla, registros.Count, filas.Count(f => f.Value.Any(c => c.Metodo == "Folio")),
             filas.Count(f => f.Value.Any(c => c.Metodo == "Nombre PR + fecha")), registros.Count - filas.Count);
-        return new ResultadoCruceRnd(tabla, DateTime.ParseExact(tabla.Substring(12, 8), "yyyyMMdd", CultureInfo.InvariantCulture), filas);
+        return new ResultadoCruceRnd(tabla, DateTime.ParseExact(tabla.Substring(12, 8), "yyyyMMdd", CultureInfo.InvariantCulture), filas)
+        { NombresConOtraFecha = nombresConOtraFecha };
     }
 
     public static IncidenciaValidacion Detallar(RegistroCarga registro, ResultadoCruceRnd resultado)
@@ -221,6 +237,8 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
                 $"Método: {c.Metodo}. Folio encontrado: {c.Folio}. Nombre PR: {c.NombrePr}. Nombre MP: {c.NombreMp}. " +
                 $"Fecha: {c.FechaDetencion:dd/MM/yyyy}. Entidad: {c.Entidad}. Fiscalía: {c.Fiscalia}. " +
                 $"ID detenido: {c.IdDetenido}. ID detención: {c.IdDetencion}. ID puesta: {c.IdPuesta}."));
+        if(coincidencias.Count == 0 && resultado.NombresConOtraFecha.Contains(registro.Fila))
+            detalle += "\nEl nombre coincide en RND con otra fecha de detención.";
         if(normal.Count > 0) detalle += "\nFA no consultada para esta fila: ya se localizó en la serie normal.";
         if(fa.Count > 0) detalle += $"\nSin coincidencia en normal: {resultado.Tabla}.";
         return new IncidenciaValidacion("Cruce", registro.Fila, "RND", estado,

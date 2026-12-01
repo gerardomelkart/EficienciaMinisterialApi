@@ -15,5 +15,6 @@ public sealed record ResultadoCruceRnd(string Tabla, DateTime FechaFuente,
     Dictionary<int, List<CoincidenciaRnd>> Filas)
 {
     public Dictionary<int, List<CoincidenciaRnd>> Administrativas { get; init; } = [];
+    public HashSet<int> NombresConOtraFecha { get; init; } = [];
     public string? TablaFa { get; init; }
 }

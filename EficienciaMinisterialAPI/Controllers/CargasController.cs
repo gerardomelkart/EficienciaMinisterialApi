@@ -167,7 +167,10 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
             var coincidencias = cruce.Filas.GetValueOrDefault(registro.Fila) ?? [];
             if(coincidencias.Count == 0)
             {
-                resultado.Avisos.Add(new(registro.Fila, "RND", "No localizado por folio ni nombre del primer respondiente y fecha. Requiere consentimiento; no se enviará a fiscalías.", registro.FolioRnd));
+                var aviso = cruce.NombresConOtraFecha.Contains(registro.Fila)
+                    ? "El nombre coincide en RND con otra fecha de detención. El registro queda pendiente; requiere consentimiento y no se enviará a fiscalías."
+                    : "No localizado por folio ni nombre del primer respondiente y fecha. Requiere consentimiento; no se enviará a fiscalías.";
+                resultado.Avisos.Add(new(registro.Fila, "RND", aviso, registro.FolioRnd));
             }
             else if(coincidencias.Select(c => (c.IdDetenido, c.IdDetencion)).Distinct().Count() > 1)
             {
