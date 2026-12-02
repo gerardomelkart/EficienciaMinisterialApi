@@ -26,10 +26,10 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
               AND (@Institucion IS NULL OR @Institucion=c.institucion)
               AND (@Ambito='NACIONAL' OR EXISTS (
                   SELECT 1 FROM primer_respondiente.registro r WHERE r.id_carga=c.id AND r.entidad=@EntidadConsulta)))
-              OR (c.id_usuario=@UsuarioActivo AND EXISTS (
-              SELECT 1 FROM seguridad.usuario_acceso a WHERE a.id_usuario=@UsuarioActivo AND a.rol='PRIMER_RESPONDIENTE'
-              AND (a.institucion IS NULL OR a.institucion=c.institucion) AND (a.ambito='NACIONAL' OR (a.ambito='ESTATAL' AND a.entidad IS NOT NULL
-                  AND NOT EXISTS (SELECT 1 FROM primer_respondiente.registro r WHERE r.id_carga=c.id AND r.entidad<>a.entidad))))))
+              OR (@Rol='PRIMER_RESPONDIENTE' AND c.id_usuario=@UsuarioActivo
+              AND (@Institucion IS NULL OR c.institucion=@Institucion)
+              AND (@Ambito='NACIONAL' OR (@Ambito='ESTATAL' AND @EntidadConsulta IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM primer_respondiente.registro r WHERE r.id_carga=c.id AND r.entidad<>@EntidadConsulta)))))
         UNION ALL
         SELECT CONVERT(varchar(36), e.id), N'Fiscalía', CONCAT('EM-FIS-',YEAR(e.inicio),'-',e.id),
             e.usuario, u.usuario, e.inicio, e.fin, e.fecha, e.recibidos+e.no_recibidos,
@@ -38,9 +38,9 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
         LEFT JOIN catalogo.entidad n ON n.id=e.entidad
         WHERE e.vigente=1 AND e.reabierta=0
           AND (@Rol='SUPER_USUARIO' OR (@Rol='CONSULTA' AND (@Ambito='NACIONAL' OR e.entidad=@EntidadConsulta))
-              OR (e.usuario=@UsuarioActivo AND EXISTS (
-              SELECT 1 FROM seguridad.usuario_acceso a WHERE a.id_usuario=@UsuarioActivo AND a.rol='FISCALIA'
-              AND ((a.ambito='NACIONAL' AND e.entidad IS NULL) OR (a.ambito='ESTATAL' AND a.entidad=e.entidad)))))
+              OR (@Rol='FISCALIA' AND (
+                  (@Ambito='ESTATAL' AND e.entidad=@EntidadConsulta)
+                  OR (@Ambito='NACIONAL' AND e.entidad IS NULL AND e.usuario=@UsuarioActivo))))
         """;
 
     public sealed class Entrega
@@ -63,7 +63,7 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
     private UsuarioInfo Usuario => (UsuarioInfo)HttpContext.Items["Usuario"]!;
 
     private static byte? EntidadConsulta(UsuarioInfo usuario) =>
-        usuario.Rol == "CONSULTA" && usuario.Ambito == "ESTATAL" ? usuario.Entidad : null;
+        usuario.Ambito == "ESTATAL" ? usuario.Entidad : null;
 
     [HttpGet]
     public async Task<IActionResult> Consultar()
