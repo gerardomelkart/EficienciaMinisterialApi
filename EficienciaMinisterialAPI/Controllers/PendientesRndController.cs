@@ -1,3 +1,5 @@
+using System.Data;
+using System.Diagnostics;
 using ClosedXML.Excel;
 using Dapper;
 using EficienciaMinisterialAPI.Data;
@@ -11,7 +13,7 @@ namespace EficienciaMinisterialAPI.Controllers;
 
 [ApiController, Authorize(Roles = "PRIMER_RESPONDIENTE,SUPER_USUARIO")]
 [Route("api/primer-respondiente/pendientes-rnd")]
-public sealed class PendientesRndController(SqlConnectionFactory factory, CruceRndService rnd, IMemoryCache cache) : ControllerBase
+public sealed class PendientesRndController(SqlConnectionFactory factory, CruceRndService rnd, IMemoryCache cache, ILogger<PendientesRndController> logger) : ControllerBase
 {
     private UsuarioInfo Usuario => (UsuarioInfo)HttpContext.Items["Usuario"]!;
     private const string Pendientes = """
@@ -158,7 +160,8 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
             });
         }
 
-        await using var tx = await db.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        var reloj = Stopwatch.StartNew();
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
         var periodo = originales[0];
         var bloqueo = await db.ExecuteScalarAsync<int>("""
             DECLARE @r int;
@@ -170,6 +173,13 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
         if(!vigentes.SequenceEqual(originales))
             return Conflict(new { mensaje = "Los pendientes cambiaron. Descargue la lista vigente." });
 
+        using var cambios = new DataTable();
+        cambios.Columns.Add("id", typeof(long));
+        cambios.Columns.Add("folio", typeof(string));
+        cambios.Columns.Add("nombre", typeof(string));
+        cambios.Columns.Add("corporacion", typeof(string));
+        cambios.Columns.Add("fecha", typeof(DateTime));
+        cambios.Columns.Add("estado", typeof(string));
         var entidades = new HashSet<byte>();
         var localizados = 0;
         var referenciasConOtraFecha = new List<long>();
@@ -186,22 +196,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
                     referenciasLocalizadasConOtraFecha.Add(fila.Id);
             }
             var estado = cruces.Count > 0 ? "LOCALIZADO" : "NO_LOCALIZADO";
-            var duplicado = await db.ExecuteScalarAsync<int>("""
-                SELECT COUNT(*) FROM primer_respondiente.registro r JOIN primer_respondiente.carga c ON r.id_carga=c.id
-                WHERE r.id<>@Id AND c.vigente=1 AND c.estado='CONFIRMADA' AND r.corporacion=@Corporacion
-                    AND r.fecha_detencion=@Fecha AND (c.periodo_inicio<>@Inicio OR c.periodo_fin<>@Fin)
-                    AND ((@Nombre<>'' AND r.nombre_detenido=@Nombre) OR
-                         (@Folio<>'' AND r.folio_rnd=@Folio AND (@Nombre='' OR r.nombre_detenido='' OR r.nombre_detenido=@Nombre)))
-                """, fila, tx);
-            if(duplicado > 0) return Conflict(new { mensaje = $"La referencia {fila.Id} coincide con un registro de otra quincena." });
-            await db.ExecuteAsync("""
-                UPDATE primer_respondiente.registro SET folio_rnd_original=COALESCE(folio_rnd_original,folio_rnd),folio_rnd=@Folio,nombre_detenido=@Nombre,fecha_detencion=@Fecha,
-                    estado_cruce=@estado,rnd_tabla=@Tabla,rnd_fecha_fuente=@FechaFuente,
-                    rnd_consultado_utc=SYSUTCDATETIME()
-                WHERE id=@Id;
-                """, new { fila.Id, fila.Folio, fila.Nombre, fila.Fecha, estado, resultado.Tabla,
-                    resultado.FechaFuente }, tx);
-            await db.ExecuteAsync("DELETE primer_respondiente.coincidencia_rnd WHERE registro=@Id", new { fila.Id }, tx);
+            cambios.Rows.Add(fila.Id, fila.Folio, fila.Nombre, fila.Corporacion, fila.Fecha, estado);
             crucesGuardados.Add((fila.Id, cruces));
             if(cruces.Count > 0)
             {
@@ -209,8 +204,42 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
                 entidades.Add(fila.Entidad);
             }
         }
+        await db.ExecuteAsync("""
+            CREATE TABLE #CambiosRnd (
+                id bigint PRIMARY KEY,
+                folio varchar(40) COLLATE DATABASE_DEFAULT NOT NULL,
+                nombre nvarchar(300) COLLATE DATABASE_DEFAULT NOT NULL,
+                corporacion varchar(20) COLLATE DATABASE_DEFAULT NOT NULL,
+                fecha date NOT NULL,
+                estado varchar(20) NOT NULL
+            );
+            """, transaction: tx);
+        await DatosRelacionales.CopiarAsync(db, (Microsoft.Data.SqlClient.SqlTransaction)tx, cambios, "#CambiosRnd");
+        var referenciaDuplicada = await db.ExecuteScalarAsync<long?>("""
+            SELECT TOP (1) x.id
+            FROM #CambiosRnd x
+            JOIN primer_respondiente.registro r ON r.corporacion=x.corporacion
+                AND r.fecha_detencion=x.fecha AND r.id<>x.id
+            JOIN primer_respondiente.carga c ON r.id_carga=c.id
+            WHERE c.vigente=1 AND c.estado='CONFIRMADA'
+                AND (c.periodo_inicio<>@Inicio OR c.periodo_fin<>@Fin)
+                AND ((x.nombre<>'' AND r.nombre_detenido=x.nombre) OR
+                     (x.folio<>'' AND r.folio_rnd=x.folio AND (x.nombre='' OR r.nombre_detenido='' OR r.nombre_detenido=x.nombre)))
+            ORDER BY x.id;
+            """, new { periodo.Inicio, periodo.Fin }, tx);
+        if(referenciaDuplicada is long referenciaEnConflicto)
+            return Conflict(new { mensaje = $"La referencia {referenciaEnConflicto} coincide con un registro de otra quincena." });
+        await db.ExecuteAsync("""
+            UPDATE r SET folio_rnd_original=COALESCE(r.folio_rnd_original,r.folio_rnd),
+                folio_rnd=x.folio,nombre_detenido=x.nombre,fecha_detencion=x.fecha,estado_cruce=x.estado,
+                rnd_tabla=@Tabla,rnd_fecha_fuente=@FechaFuente,rnd_consultado_utc=SYSUTCDATETIME()
+            FROM primer_respondiente.registro r JOIN #CambiosRnd x ON r.id=x.id;
+            DELETE c FROM primer_respondiente.coincidencia_rnd c JOIN #CambiosRnd x ON c.registro=x.id;
+            DROP TABLE #CambiosRnd;
+            """, new { resultado.Tabla, resultado.FechaFuente }, tx);
+        var reaperturas = 0;
         if(entidades.Count > 0)
-            await db.ExecuteAsync("""
+            reaperturas = await db.ExecuteScalarAsync<int>("""
                 DECLARE @afectadas TABLE (id bigint);
                 UPDATE fiscalia.entrega SET reabierta=1
                 OUTPUT inserted.id INTO @afectadas
@@ -218,6 +247,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
                     AND (entidad IS NULL OR entidad IN @entidades);
                 INSERT seguridad.reapertura(modulo,folio,usuario)
                 SELECT 'FISCALIA_RND',CONCAT('EM-FIS-',YEAR(@Inicio),'-',id),@UsuarioId FROM @afectadas;
+                SELECT COUNT(*) FROM @afectadas;
                 """, new { periodo.Inicio, periodo.Fin, entidades, UsuarioId = Usuario.Id }, tx);
         await db.ExecuteAsync("""
             UPDATE r SET duplicado = CASE WHEN r.folio_rnd <> '' AND EXISTS(
@@ -232,6 +262,8 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
         await db.ExecuteAsync("INSERT seguridad.bitacora(id_usuario,accion,id_carga) VALUES(@Id,'RECRUZAR_PENDIENTES_RND',@idCarga)",
             new { Usuario.Id, idCarga = id }, tx);
         await tx.CommitAsync();
+        logger.LogInformation("Confirmación de pendientes RND {Carga}: {Filas} filas, {Localizados} localizados, entidades {Entidades}, {Reaperturas} entregas de Fiscalía reabiertas en {Ms} ms",
+            id, originales.Count, localizados, string.Join(",", entidades), reaperturas, reloj.ElapsedMilliseconds);
         if(token is Guid confirmado) cache.Remove(confirmado);
         return Ok(new { localizados, pendientes = originales.Count - localizados, referenciasConOtraFecha, referenciasLocalizadasConOtraFecha });
     }
