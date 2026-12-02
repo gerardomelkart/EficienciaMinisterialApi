@@ -25,7 +25,12 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
         var pendientes = registros.Where(r => !normal.Filas.ContainsKey(r.Fila)).ToList();
         if(pendientes.Count == 0) return normal;
         var administrativas = await CruzarSerieAsync(pendientes, true);
-        return normal with { Administrativas = administrativas.Filas, TablaFa = administrativas.Tabla };
+        return normal with
+        {
+            Administrativas = administrativas.Filas,
+            TablaFa = administrativas.Tabla,
+            NombresConOtraFecha = normal.NombresConOtraFecha.Union(administrativas.NombresConOtraFecha).ToHashSet()
+        };
     }
 
     private async Task<ResultadoCruceRnd> CruzarSerieAsync(IReadOnlyList<RegistroCarga> registros, bool fa)
@@ -109,7 +114,7 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
                 SET NUMERIC_ROUNDABORT OFF;
                 """, transaction: tx);
         }
-        var buscarAvisoPorIndice = !fa && nombreIndexado && await db.ExecuteScalarAsync<bool>("""
+        var buscarAvisoPorIndice = nombreIndexado && await db.ExecuteScalarAsync<bool>("""
             SELECT CAST(CASE WHEN EXISTS (
                 SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(@tabla)
                     AND name='IX_RND_NombreFechaBusqueda' AND is_disabled=0 AND is_hypothetical=0
@@ -217,7 +222,7 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
             candidatos.AddRange(porNombre);
         }
         HashSet<int> nombresConOtraFecha = [];
-        if(!fa && pendientes > candidatos.Where(c => !c.PorFolio).Select(c => c.Fila).Distinct().Count())
+        if(pendientes > candidatos.Where(c => !c.PorFolio).Select(c => c.Fila).Distinct().Count())
         {
             var relojAvisos = Stopwatch.StartNew();
             // Una advertencia solo necesita la primera coincidencia. La tabla diaria
