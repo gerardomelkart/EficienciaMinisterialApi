@@ -49,6 +49,7 @@ try
     });
     builder.WebHost.ConfigureKestrel(opciones => opciones.Limits.MaxRequestBodySize = limitesCarga.MaximoBytes + 1024 * 1024);
     builder.Services.AddControllers();
+    builder.Services.AddMemoryCache();
     builder.Services.AddProblemDetails();
     builder.Services.AddOpenApi();
     builder.Services.AddScoped<SqlConnectionFactory>();

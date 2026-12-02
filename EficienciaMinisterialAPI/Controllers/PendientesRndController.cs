@@ -5,12 +5,13 @@ using EficienciaMinisterialAPI.Models;
 using EficienciaMinisterialAPI.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace EficienciaMinisterialAPI.Controllers;
 
 [ApiController, Authorize(Roles = "PRIMER_RESPONDIENTE,SUPER_USUARIO")]
 [Route("api/primer-respondiente/pendientes-rnd")]
-public sealed class PendientesRndController(SqlConnectionFactory factory, CruceRndService rnd) : ControllerBase
+public sealed class PendientesRndController(SqlConnectionFactory factory, CruceRndService rnd, IMemoryCache cache) : ControllerBase
 {
     private UsuarioInfo Usuario => (UsuarioInfo)HttpContext.Items["Usuario"]!;
     private const string Pendientes = """
@@ -27,6 +28,9 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
     private object Parametros(Guid id) => new { id, Usuario.Rol, Usuario.Institucion, Usuario.Ambito, Usuario.Entidad };
     public sealed record Fila(long Id, int FilaExcel, string Folio, string Nombre, DateTime Fecha,
         string Corporacion, byte Entidad, DateTime Inicio, DateTime Fin, string FolioEntrega, string Version);
+
+    private sealed record VistaPrevia(Guid Entrega, int UsuarioId, int AccesoId, List<Fila> Originales,
+        List<Fila> Correcciones, ResultadoCruceRnd Cruce);
 
     private const string Filas = Consulta + " " + Pendientes + " AND c.id=@id ORDER BY r.fila";
     private static readonly string[] Encabezados = ["Referencia", "Folio RND", "Nombre informado", "Fecha de detención", "Versión"];
@@ -69,9 +73,16 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
             $"Pendientes_RND_{filas[0].FolioEntrega}.xlsx");
     }
 
+    [HttpPost("{id:guid}/vista-previa")]
+    [RequestSizeLimit(12 * 1024 * 1024)]
+    public Task<IActionResult> Previsualizar(Guid id, IFormFile archivo) => ProcesarAsync(id, archivo, true, null);
+
     [HttpPost("{id:guid}/cruzar")]
     [RequestSizeLimit(12 * 1024 * 1024)]
-    public async Task<IActionResult> Cruzar(Guid id, IFormFile archivo)
+    public Task<IActionResult> Cruzar(Guid id, IFormFile archivo, [FromForm] Guid? token = null) =>
+        ProcesarAsync(id, archivo, false, token);
+
+    private async Task<IActionResult> ProcesarAsync(Guid id, IFormFile archivo, bool previsualizar, Guid? token)
     {
         if(archivo.Length == 0 || !string.Equals(Path.GetExtension(archivo.FileName), ".xlsx", StringComparison.OrdinalIgnoreCase))
             return BadRequest(new { mensaje = "Seleccione un archivo Excel .xlsx." });
@@ -111,9 +122,41 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
 
         var solicitudes = correcciones.Select((f, i) => new RegistroCarga(i + 1, f.Corporacion,
             f.Folio, f.Fecha, "", f.Nombre, f.Entidad, "")).ToList();
-        var resultado = await rnd.CruzarAsync(solicitudes);
+        ResultadoCruceRnd resultado;
+        if(token is Guid previo)
+        {
+            if(!cache.TryGetValue(previo, out VistaPrevia? vista) || vista is null ||
+               vista.Entrega != id || vista.UsuarioId != Usuario.Id || vista.AccesoId != Usuario.IdAcceso ||
+               !vista.Originales.SequenceEqual(originales) || !vista.Correcciones.SequenceEqual(correcciones))
+                return Conflict(new { mensaje = "La vista previa caducó o la entrega cambió. Vuelve a validar el Excel." });
+            resultado = vista.Cruce;
+        }
+        else
+        {
+            resultado = await rnd.CruzarAsync(solicitudes);
+        }
         if(resultado.Administrativas.Values.Any(filas => filas.Count > 0))
             return Conflict(new { mensaje = "El cruce encontró faltas administrativas. Revise la entrega mediante Reaperturas." });
+
+        if(previsualizar)
+        {
+            var entregas = await HistorialController.ObtenerAcuseAsync(factory, Usuario, id.ToString(), false);
+            var entrega = entregas.SingleOrDefault(e => e.Id.Equals(id.ToString(), StringComparison.OrdinalIgnoreCase) && e.Modulo == "Primer respondiente");
+            if(entrega is null) return NotFound(new { mensaje = "No fue posible generar la vista previa del acuse para esta entrega." });
+            var localizadosPrevios = resultado.Filas.Count;
+            entrega.Localizados += localizadosPrevios;
+            var pdf = AcuseCargaService.CrearPorPeriodo(entregas, previo: true, actualizacion: true);
+            var nuevoToken = Guid.NewGuid();
+            cache.Set(nuevoToken, new VistaPrevia(id, Usuario.Id, Usuario.IdAcceso, originales, correcciones, resultado), TimeSpan.FromMinutes(15));
+            return Ok(new
+            {
+                token = nuevoToken, pdf = Convert.ToBase64String(pdf), tabla = resultado.Tabla, localizados = localizadosPrevios,
+                pendientes = originales.Count - localizadosPrevios,
+                referenciasConOtraFecha = correcciones.Where((_, i) => resultado.NombresConOtraFecha.Contains(i + 1)).Select(f => f.Id),
+                referenciasLocalizadasConOtraFecha = correcciones.Where((_, i) =>
+                    resultado.NombresConOtraFecha.Contains(i + 1) && resultado.Filas.ContainsKey(i + 1)).Select(f => f.Id)
+            });
+        }
 
         await using var tx = await db.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
         var periodo = originales[0];
@@ -189,6 +232,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
         await db.ExecuteAsync("INSERT seguridad.bitacora(id_usuario,accion,id_carga) VALUES(@Id,'RECRUZAR_PENDIENTES_RND',@idCarga)",
             new { Usuario.Id, idCarga = id }, tx);
         await tx.CommitAsync();
+        if(token is Guid confirmado) cache.Remove(confirmado);
         return Ok(new { localizados, pendientes = originales.Count - localizados, referenciasConOtraFecha, referenciasLocalizadasConOtraFecha });
     }
 }

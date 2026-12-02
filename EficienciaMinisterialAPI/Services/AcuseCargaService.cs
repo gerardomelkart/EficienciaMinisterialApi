@@ -71,7 +71,7 @@ public sealed class AcuseCargaService
         return doc.Generar();
     }
 
-    public static byte[] CrearPorPeriodo(IReadOnlyList<Controllers.HistorialController.Entrega> entregas, bool previo = false)
+    public static byte[] CrearPorPeriodo(IReadOnlyList<Controllers.HistorialController.Entrega> entregas, bool previo = false, bool actualizacion = false)
     {
         var primera = entregas[0];
         var doc = new AcuseCargaService { previo = previo };
@@ -81,7 +81,8 @@ public sealed class AcuseCargaService
         doc.y = 650;
         doc.Parrafo($"Usuario: {primera.Usuario}", 12, 18);
         doc.Parrafo($"Quincena: {primera.Inicio:dd/MM/yyyy} al {primera.Fin:dd/MM/yyyy}", 12, 18);
-        doc.Parrafo(previo ? "Entrega pendiente de confirmación. El folio se asignará al confirmar."
+        doc.Parrafo(actualizacion ? "Totales proyectados. La actualización de pendientes aún no se ha confirmado."
+            : previo ? "Entrega pendiente de confirmación. El folio se asignará al confirmar."
             : "Los totales corresponden a las entregas vigentes al momento de generar este acuse.", 10, 15);
         foreach(var grupo in entregas.GroupBy(e => e.Modulo))
         {
@@ -95,7 +96,7 @@ public sealed class AcuseCargaService
                 doc.FilaDetalle(fiscalia ? "Entidad / alcance" : "Institución", entrega.Alcance);
                 if(!fiscalia)
                     doc.FilaDetalle("Entidades de detención", entrega.Entidades);
-                doc.FilaDetalle(previo ? "Validación (hora de México)" : "Confirmación (hora de México)", confirmacion.ToString("dd/MM/yyyy HH:mm:ss", Cultura));
+                doc.FilaDetalle(previo && !actualizacion ? "Validación (hora de México)" : "Confirmación (hora de México)", confirmacion.ToString("dd/MM/yyyy HH:mm:ss", Cultura));
                 doc.FilaDetalle("Total de registros", entrega.Registros.ToString("N0", Cultura));
                 doc.FilaDetalle(fiscalia ? "Recibidos" : "Localizados en RND",
                     (fiscalia ? entrega.Recibidos : entrega.Localizados).ToString("N0", Cultura));
