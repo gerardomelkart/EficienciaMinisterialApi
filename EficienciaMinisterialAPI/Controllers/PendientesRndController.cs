@@ -18,6 +18,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
     private UsuarioInfo Usuario => (UsuarioInfo)HttpContext.Items["Usuario"]!;
     private const string Pendientes = """
         FROM primer_respondiente.registro r JOIN primer_respondiente.carga c ON c.id=r.id_carga
+        JOIN catalogo.entidad e ON e.id=r.entidad
         WHERE c.estado='CONFIRMADA' AND c.vigente=1 AND c.reabierta=0 AND r.estado_cruce='NO_LOCALIZADO'
         AND (@Rol='SUPER_USUARIO' OR (c.institucion=@Institucion
             AND (@Ambito='NACIONAL' OR (@Ambito='ESTATAL' AND r.entidad=@Entidad))))
@@ -25,11 +26,11 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
     private const string Consulta = """
         SELECT r.id, r.fila FilaExcel, r.folio_rnd Folio, r.nombre_detenido Nombre, r.fecha_detencion Fecha,
                r.corporacion, r.entidad, c.periodo_inicio Inicio, c.periodo_fin Fin, c.folio FolioEntrega,
-               COALESCE(CONVERT(varchar(33),r.rnd_consultado_utc,126),'') Version
+               COALESCE(CONVERT(varchar(33),r.rnd_consultado_utc,126),'') Version, e.nombre EntidadReportada
         """;
     private object Parametros(Guid id) => new { id, Usuario.Rol, Usuario.Institucion, Usuario.Ambito, Usuario.Entidad };
     public sealed record Fila(long Id, int FilaExcel, string Folio, string Nombre, DateTime Fecha,
-        string Corporacion, byte Entidad, DateTime Inicio, DateTime Fin, string FolioEntrega, string Version);
+        string Corporacion, byte Entidad, DateTime Inicio, DateTime Fin, string FolioEntrega, string Version, string EntidadReportada);
 
     private sealed record VistaPrevia(Guid Entrega, int UsuarioId, int AccesoId, List<Fila> Originales,
         List<Fila> Correcciones, ResultadoCruceRnd Cruce);
@@ -54,6 +55,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
         using var libro = new XLWorkbook();
         var hoja = libro.AddWorksheet("Pendientes RND");
         hoja.Cell(1, 1).InsertData(new[] { Encabezados });
+        hoja.Cell(1, 6).Value = "Entidad reportada";
         for(var i = 0; i < filas.Count; i++)
         {
             var fila = filas[i];
@@ -62,12 +64,14 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
             hoja.Cell(i + 2, 3).Value = fila.Nombre;
             hoja.Cell(i + 2, 4).Value = fila.Fecha;
             hoja.Cell(i + 2, 5).Value = fila.Version;
+            hoja.Cell(i + 2, 6).Value = fila.EntidadReportada;
         }
         hoja.Column(4).Style.DateFormat.Format = "dd/mm/yyyy";
         hoja.Column(5).Hide();
         hoja.Row(1).Style.Font.Bold = true;
         hoja.Columns(1, 4).Width = 26;
         hoja.Column(3).Width = 46;
+        hoja.Column(6).Width = 30;
         hoja.SheetView.FreezeRows(1);
         using var salida = new MemoryStream();
         libro.SaveAs(salida);
