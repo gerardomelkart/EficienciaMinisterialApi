@@ -88,14 +88,17 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
             """, Alcance(usuario))).ToList();
         var pendientesOrigen = enCorreccion.Select(p => (p.Inicio,p.Fin)).ToHashSet();
         periodos.RemoveAll(p => pendientesOrigen.Contains((p.Inicio,p.Fin)));
-        var avisos = await db.QueryAsync<PeriodoInfo>("""
-            SELECT DISTINCT f.inicio, f.fin FROM fiscalia.entrega f
+        var avisos = await db.QueryAsync<(DateTime Inicio, DateTime Fin, long Revision)>("""
+            SELECT f.inicio, f.fin, MAX(a.id) AS Revision FROM fiscalia.entrega f
             JOIN seguridad.reapertura a ON a.folio=CONCAT('EM-FIS-',YEAR(f.inicio),'-',f.id)
             WHERE f.vigente=1 AND f.reabierta=1 AND a.modulo='FISCALIA_RND'
             AND ((@Nacional=1 AND f.entidad IS NULL) OR (@Nacional=0 AND f.entidad=@Entidad))
+            GROUP BY f.inicio, f.fin
             ORDER BY f.inicio DESC;
             """, Alcance(usuario));
-        return new { periodos, entregas, enCorreccion, avisos = avisos.Where(p => !pendientesOrigen.Contains((p.Inicio,p.Fin))) };
+        return new { periodos, entregas, enCorreccion, avisos = avisos
+            .Where(p => !pendientesOrigen.Contains((p.Inicio,p.Fin)))
+            .Select(p => new { p.Inicio, p.Fin, Revision = p.Revision.ToString() }) };
     }
 
     public async Task<(byte[]? Archivo, int Total)> DescargarAsync(UsuarioInfo usuario, DateTime inicio, DateTime fin)
