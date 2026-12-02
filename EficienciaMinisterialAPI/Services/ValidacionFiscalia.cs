@@ -87,6 +87,8 @@ public sealed class ValidacionFiscalia(int esperados)
             foreach(var (columna, respuesta) in respuestas) datos[columnas[columna - 1]] = respuesta;
             if (respuestas[17] == "No" && respuestas[23] == "Sí")
                 Error(23, "Revise la vinculación a proceso y el inicio de juicio oral para esta detención: indicó No en vinculación y Sí en juicio oral.");
+            if(respuestas[22] == "Sí" && respuestas[23] == "Sí")
+                Error(23, "No marque inicio de juicio oral si el caso se resolvió mediante procedimiento abreviado.");
             foreach(var (grupo, col) in Grupos)
             {
                 var valor = Valor(col);
@@ -114,6 +116,10 @@ public sealed class ValidacionFiscalia(int esperados)
                     if(claveOpcion.Length == 0 || oficial == null) Error(col, "Use una opción del catálogo.");
                     else if(col == 20 && claveOpcion == "XIVPRISIONPREVENTIVA" && respuestas[19] == "No")
                         Error(col, "Seleccionó prisión preventiva y respondió No en prisión preventiva.");
+                    // IDs de sentencia condenatoria y absolutoria en juicio oral en catalogo.opcion_ministerial.
+                    else if(col == 24 && oficial.Id is 1 or 2 &&
+                            (respuestas[22] != "No" || respuestas[23] != "Sí"))
+                        Error(col, "Una sentencia en juicio oral requiere Inicio de juicio oral = Sí y Procedimiento abreviado = No.");
                 }
                 datos[columnas[col - 1]] = string.Join("; ", canonicas);
             }

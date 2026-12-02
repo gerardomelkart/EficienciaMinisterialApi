@@ -137,7 +137,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
             """, Alcance(usuario, inicio, fin), transaction: tx, commandTimeout: 180)).ToList();
         if(filas.Count > XLHelper.MaxRowNumber - 2) throw new ArgumentException("Seleccione un periodo con menos registros para generar Excel.");
         var opciones = (await db.QueryAsync<Opcion>("""
-            SELECT grupo AS Grupo, descripcion AS Descripcion FROM catalogo.opcion_ministerial
+            SELECT grupo AS Grupo, id AS Id, descripcion AS Descripcion FROM catalogo.opcion_ministerial
             WHERE activo = 1 AND (grupo <> 'DESCRIPCION_CONCLUSION' OR id BETWEEN 1 AND 13)
             ORDER BY grupo, id;
             """, transaction: tx)).ToList();
@@ -261,6 +261,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
 
     public sealed class Opcion
     {
+        public int Id { get; set; }
         public string Grupo { get; set; } = "";
         public string Descripcion { get; set; } = "";
     }
