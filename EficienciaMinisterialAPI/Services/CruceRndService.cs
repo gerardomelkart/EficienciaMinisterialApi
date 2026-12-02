@@ -109,6 +109,12 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
                 SET NUMERIC_ROUNDABORT OFF;
                 """, transaction: tx);
         }
+        var buscarAvisoPorIndice = !fa && nombreIndexado && await db.ExecuteScalarAsync<bool>("""
+            SELECT CAST(CASE WHEN EXISTS (
+                SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(@tabla)
+                    AND name='IX_RND_NombreFechaBusqueda' AND is_disabled=0 AND is_hypothetical=0
+            ) THEN 1 ELSE 0 END AS bit);
+            """, new { tabla = "dbo." + tabla }, tx);
         var fuenteSql = $"SELECT {string.Join(", ", campos)} FROM [dbo].[{tabla}]";
         var filtroAdministrativas = fa ? "1 = 1" : "r.FOLIO_DETENIDO NOT LIKE '%/IA/%' AND r.FOLIO_DETENIDO NOT LIKE '%/AI/%'";
         // #solicitud vive sólo en tempdb para esta conexión; no escribe tablas de RND.
@@ -213,15 +219,31 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
         HashSet<int> nombresConOtraFecha = [];
         if(!fa && pendientes > candidatos.Where(c => !c.PorFolio).Select(c => c.Fila).Distinct().Count())
         {
-            var soloNombre = await db.QueryAsync<int>($"""
+            var relojAvisos = Stopwatch.StartNew();
+            // Una advertencia solo necesita la primera coincidencia. La tabla diaria
+            // indexada se consulta directamente para evitar un join masivo y DISTINCT.
+            var sqlAvisos = buscarAvisoPorIndice ? $"""
+                SELECT s.fila FROM #solicitud s
+                WHERE s.nombre <> '' AND EXISTS (
+                    SELECT 1
+                    FROM [dbo].[{tabla}] r WITH (FORCESEEK (IX_RND_NombreFechaBusqueda (RND_NOMBRE_BUSQUEDA)))
+                    WHERE r.RND_NOMBRE_BUSQUEDA = s.nombre COLLATE Latin1_General_100_CI_AI
+                        AND {filtroAdministrativas}
+                        AND TRY_CONVERT(date, r.FECHA_DETENCION) <> s.fecha
+                )
+                OPTION(RECOMPILE);
+                """ : $"""
                 SELECT DISTINCT s.fila
                 FROM ({fuenteSql}) r
-                {unionNombre} #solicitud s ON s.nombre <> ''
+                INNER HASH JOIN #solicitud s ON s.nombre <> ''
                     AND {nombreBusqueda} = s.nombre COLLATE Latin1_General_100_CI_AI
                 WHERE {filtroAdministrativas}
                     AND TRY_CONVERT(date, r.FECHA_DETENCION) <> s.fecha
                 OPTION(RECOMPILE);
-                """, transaction: tx, commandTimeout: 180);
+                """;
+            var soloNombre = await db.QueryAsync<int>(sqlAvisos, transaction: tx, commandTimeout: 180);
+            logger.LogInformation("Cruce {Tabla}: avisos por nombre {Ms} ms; búsqueda indexada={Indexada}",
+                tabla, relojAvisos.ElapsedMilliseconds, buscarAvisoPorIndice);
             nombresConOtraFecha = soloNombre.ToHashSet();
         }
         logger.LogInformation("Cruce {Tabla}: nombres {Ms} ms; total {TotalMs} ms", tabla, reloj.ElapsedMilliseconds - folioMs, reloj.ElapsedMilliseconds);
