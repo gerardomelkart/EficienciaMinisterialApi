@@ -225,38 +225,54 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
         if(pendientes > candidatos.Where(c => !c.PorFolio).Select(c => c.Fila).Distinct().Count())
         {
             var relojAvisos = Stopwatch.StartNew();
-            // Una advertencia solo necesita la primera coincidencia. La tabla diaria
-            // indexada se consulta directamente para evitar un join masivo y DISTINCT.
-            var sqlAvisos = buscarAvisoPorIndice ? $"""
-                SELECT s.fila FROM #solicitud s
-                WHERE s.nombre <> '' AND EXISTS (
-                    SELECT 1
-                    FROM [dbo].[{tabla}] r WITH (FORCESEEK (IX_RND_NombreFechaBusqueda (RND_NOMBRE_BUSQUEDA)))
-                    WHERE r.RND_NOMBRE_BUSQUEDA = s.nombre COLLATE Latin1_General_100_CI_AI
-                        AND {filtroAdministrativas}
+            if(!fa)
+            {
+                var nombres = await db.QueryAsync<FilaRnd>($"""
+                    {proyeccion}
+                    FROM ({fuenteSql}) r
+                    {unionNombre} #solicitud s ON s.nombre <> ''
+                        AND {nombreBusqueda} = s.nombre COLLATE Latin1_General_100_CI_AI
+                    WHERE {filtroAdministrativas}
+                    OPTION(RECOMPILE);
+                    """, new { porFolio = false }, tx, commandTimeout: 180);
+                candidatos.AddRange(nombres);
+                nombresConOtraFecha = nombres.Select(n => n.Fila).ToHashSet();
+            }
+            else
+            {
+                // Una advertencia solo necesita la primera coincidencia. La tabla diaria
+                // indexada se consulta directamente para evitar un join masivo y DISTINCT.
+                var sqlAvisos = buscarAvisoPorIndice ? $"""
+                    SELECT s.fila FROM #solicitud s
+                    WHERE s.nombre <> '' AND EXISTS (
+                        SELECT 1
+                        FROM [dbo].[{tabla}] r WITH (FORCESEEK (IX_RND_NombreFechaBusqueda (RND_NOMBRE_BUSQUEDA)))
+                        WHERE r.RND_NOMBRE_BUSQUEDA = s.nombre COLLATE Latin1_General_100_CI_AI
+                            AND {filtroAdministrativas}
+                            AND TRY_CONVERT(date, r.FECHA_DETENCION) <> s.fecha
+                    )
+                    OPTION(RECOMPILE);
+                    """ : $"""
+                    SELECT DISTINCT s.fila
+                    FROM ({fuenteSql}) r
+                    INNER HASH JOIN #solicitud s ON s.nombre <> ''
+                        AND {nombreBusqueda} = s.nombre COLLATE Latin1_General_100_CI_AI
+                    WHERE {filtroAdministrativas}
                         AND TRY_CONVERT(date, r.FECHA_DETENCION) <> s.fecha
-                )
-                OPTION(RECOMPILE);
-                """ : $"""
-                SELECT DISTINCT s.fila
-                FROM ({fuenteSql}) r
-                INNER HASH JOIN #solicitud s ON s.nombre <> ''
-                    AND {nombreBusqueda} = s.nombre COLLATE Latin1_General_100_CI_AI
-                WHERE {filtroAdministrativas}
-                    AND TRY_CONVERT(date, r.FECHA_DETENCION) <> s.fecha
-                OPTION(RECOMPILE);
-                """;
-            var soloNombre = await db.QueryAsync<int>(sqlAvisos, transaction: tx, commandTimeout: 180);
-            logger.LogInformation("Cruce {Tabla}: avisos por nombre {Ms} ms; búsqueda indexada={Indexada}",
-                tabla, relojAvisos.ElapsedMilliseconds, buscarAvisoPorIndice);
-            nombresConOtraFecha = soloNombre.ToHashSet();
+                    OPTION(RECOMPILE);
+                    """;
+                var soloNombre = await db.QueryAsync<int>(sqlAvisos, transaction: tx, commandTimeout: 180);
+                logger.LogInformation("Cruce {Tabla}: avisos por nombre {Ms} ms; búsqueda indexada={Indexada}",
+                    tabla, relojAvisos.ElapsedMilliseconds, buscarAvisoPorIndice);
+                nombresConOtraFecha = soloNombre.ToHashSet();
+            }
         }
         logger.LogInformation("Cruce {Tabla}: nombres {Ms} ms; total {TotalMs} ms", tabla, reloj.ElapsedMilliseconds - folioMs, reloj.ElapsedMilliseconds);
         await db.ExecuteAsync("DROP TABLE #solicitud;", transaction: tx);
         var filas = candidatos.GroupBy(c => c.Fila).ToDictionary(g => g.Key,
             g => g.GroupBy(c => new CoincidenciaRnd(c.Folio, c.IdDetenido, c.IdDetencion, c.IdPuesta,
                 c.NombrePr, c.NombreMp, c.FechaDetencion, c.Entidad, c.Fiscalia, c.Fuero,
-                c.PorFolio ? "Folio" : "Nombre PR + fecha", c.Municipio, c.Autoridad, c.Motivo, c.Tipo))
+                c.PorFolio ? "Folio" : "Nombre PR", c.Municipio, c.Autoridad, c.Motivo, c.Tipo))
                 .Select(grupo =>
                 {
                     var detalle = grupo.First();
@@ -273,9 +289,9 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
                     };
                 }).ToList());
         await tx.CommitAsync();
-        logger.LogInformation("Cruce RND con {Tabla}: filas {Filas}; por folio {PorFolio}; por nombre PR y fecha {PorNombre}; sin coincidencia {SinCoincidencia}",
+        logger.LogInformation("Cruce RND con {Tabla}: filas {Filas}; por folio {PorFolio}; por nombre PR {PorNombre}; sin coincidencia {SinCoincidencia}",
             tabla, registros.Count, filas.Count(f => f.Value.Any(c => c.Metodo == "Folio")),
-            filas.Count(f => f.Value.Any(c => c.Metodo == "Nombre PR + fecha")), registros.Count - filas.Count);
+            filas.Count(f => f.Value.Any(c => c.Metodo == "Nombre PR")), registros.Count - filas.Count);
         return new ResultadoCruceRnd(tabla, DateTime.ParseExact(tabla.Substring(12, 8), "yyyyMMdd", CultureInfo.InvariantCulture), filas)
         { NombresConOtraFecha = nombresConOtraFecha };
     }
@@ -288,13 +304,15 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
         var estado = normal.Count > 0 ? "Localizado en RND normal" : fa.Count > 0 ? "Localizado en FA (no admisible)" : "No localizado";
         var fuente = normal.Count > 0 ? resultado.Tabla : resultado.TablaFa;
         var detalle = coincidencias.Count == 0
-            ? $"Sin coincidencias por folio ni por nombre PR y fecha. Normal: {resultado.Tabla}. FA: {resultado.TablaFa ?? "no consultada"}."
+            ? $"Sin coincidencia admisible por folio o nombre PR. Normal: {resultado.Tabla}. FA: {resultado.TablaFa ?? "no consultada"}."
             : $"Fuente: {fuente}. Coincidencias: {coincidencias.Count}.\n" + string.Join("\n", coincidencias.Select(c =>
                 $"Método: {c.Metodo}. Folio encontrado: {c.Folio}. Nombre PR: {c.NombrePr}. Nombre MP: {c.NombreMp}. " +
                 $"Fecha: {c.FechaDetencion:dd/MM/yyyy}. Entidad: {c.Entidad}. Fiscalía: {c.Fiscalia}. " +
                 $"ID detenido: {c.IdDetenido}. ID detención: {c.IdDetencion}. ID puesta: {c.IdPuesta}."));
-        if(coincidencias.Count == 0 && resultado.NombresConOtraFecha.Contains(registro.Fila))
-            detalle += "\nEl nombre coincide en RND con otra fecha de detención.";
+        if(resultado.NombresConOtraFecha.Contains(registro.Fila))
+            detalle += normal.Count > 0
+                ? "\nLocalizado por nombre. La fecha de RND difiere de la informada o no está disponible."
+                : "\nEl nombre coincide en RND_FA con otra fecha de detención.";
         if(normal.Count > 0) detalle += "\nFA no consultada para esta fila: ya se localizó en la serie normal.";
         if(fa.Count > 0) detalle += $"\nSin coincidencia en normal: {resultado.Tabla}.";
         return new IncidenciaValidacion("Cruce", registro.Fila, "RND", estado,

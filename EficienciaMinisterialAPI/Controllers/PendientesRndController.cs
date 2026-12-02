@@ -130,13 +130,18 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
         var entidades = new HashSet<byte>();
         var localizados = 0;
         var referenciasConOtraFecha = new List<long>();
+        var referenciasLocalizadasConOtraFecha = new List<long>();
         var crucesGuardados = new List<(long Registro, List<CoincidenciaRnd> Cruces)>();
         for(var i = 0; i < correcciones.Count; i++)
         {
             var fila = correcciones[i];
             var cruces = resultado.Filas.GetValueOrDefault(i + 1) ?? [];
-            if(cruces.Count == 0 && resultado.NombresConOtraFecha.Contains(i + 1))
+            if(resultado.NombresConOtraFecha.Contains(i + 1))
+            {
                 referenciasConOtraFecha.Add(fila.Id);
+                if(cruces.Count > 0)
+                    referenciasLocalizadasConOtraFecha.Add(fila.Id);
+            }
             var estado = cruces.Count > 0 ? "LOCALIZADO" : "NO_LOCALIZADO";
             var duplicado = await db.ExecuteScalarAsync<int>("""
                 SELECT COUNT(*) FROM primer_respondiente.registro r JOIN primer_respondiente.carga c ON r.id_carga=c.id
@@ -184,6 +189,6 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
         await db.ExecuteAsync("INSERT seguridad.bitacora(id_usuario,accion,id_carga) VALUES(@Id,'RECRUZAR_PENDIENTES_RND',@idCarga)",
             new { Usuario.Id, idCarga = id }, tx);
         await tx.CommitAsync();
-        return Ok(new { localizados, pendientes = originales.Count - localizados, referenciasConOtraFecha });
+        return Ok(new { localizados, pendientes = originales.Count - localizados, referenciasConOtraFecha, referenciasLocalizadasConOtraFecha });
     }
 }

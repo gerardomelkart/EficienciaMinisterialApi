@@ -181,13 +181,17 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
             if(coincidencias.Count == 0)
             {
                 var aviso = cruce.NombresConOtraFecha.Contains(registro.Fila)
-                    ? "El nombre coincide en RND con otra fecha de detención. El registro queda pendiente; requiere consentimiento y no se enviará a fiscalías."
-                    : "No localizado por folio ni nombre del primer respondiente y fecha. Requiere consentimiento; no se enviará a fiscalías.";
+                    ? "El nombre coincide en RND_FA con otra fecha de detención. El registro queda pendiente; requiere consentimiento y no se enviará a fiscalías."
+                    : "No localizado por folio ni nombre del primer respondiente. Requiere consentimiento; no se enviará a fiscalías.";
                 resultado.Avisos.Add(new(registro.Fila, "RND", aviso, registro.FolioRnd));
             }
-            else if(coincidencias.Select(c => (c.IdDetenido, c.IdDetencion)).Distinct().Count() > 1)
+            if(coincidencias.Count > 0 && cruce.NombresConOtraFecha.Contains(registro.Fila))
             {
-                resultado.Avisos.Add(new(registro.Fila, "RND", "El RND tiene varias personas o detenciones para este folio; se conservan las coincidencias para seguimiento.", registro.FolioRnd));
+                resultado.Avisos.Add(new(registro.Fila, "RND", "Localizado por nombre. La fecha de RND difiere de la informada o no está disponible.", registro.FolioRnd));
+            }
+            if(coincidencias.Select(c => (c.IdDetenido, c.IdDetencion)).Distinct().Count() > 1)
+            {
+                resultado.Avisos.Add(new(registro.Fila, "RND", "El RND tiene varias personas o detenciones para este registro; se conservan las coincidencias para seguimiento.", registro.FolioRnd));
             }
         }
         var id = await cargas.GuardarAsync(Usuario, nombre, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)), idPeriodo, resultado.Registros, cruce);
