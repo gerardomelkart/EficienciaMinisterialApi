@@ -74,8 +74,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
             WHERE {Elegibles} AND NOT {Reservada} AND NOT {Atendido} ORDER BY Inicio DESC;
             """, Alcance(usuario))).ToList();
         var entregas = (await db.QueryAsync<Entrega>($"SELECT {CamposEntrega} FROM fiscalia.entrega WHERE vigente=1 AND reabierta=0 AND ((@Nacional=1 AND entidad IS NULL) OR (@Nacional=0 AND entidad=@Entidad)) ORDER BY inicio DESC", Alcance(usuario))).ToList();
-        var bloqueadas = await db.QueryAsync<PeriodoInfo>("SELECT inicio, fin FROM fiscalia.entrega WHERE vigente=1 AND reabierta=0 AND ((@Nacional=1 AND entidad IS NULL) OR (@Nacional=0 AND entidad=@Entidad))", Alcance(usuario));
-        var confirmados = bloqueadas.Select(p => (p.Inicio, p.Fin)).ToHashSet();
+        var confirmados = entregas.Select(p => (p.Inicio, p.Fin)).ToHashSet();
         periodos.RemoveAll(p => confirmados.Contains((p.Inicio, p.Fin)));
         var enCorreccion = (await db.QueryAsync<PeriodoInfo>("""
             SELECT DISTINCT f.inicio, f.fin FROM fiscalia.entrega f
