@@ -58,9 +58,8 @@ public sealed class AcuseCargaService
         {
             ("Folio", previo ? "Pendiente de confirmación" : entrega.Folio),
             ("Alcance", entrega.Alcance ?? (entrega.Entidad.HasValue ? $"Clave de entidad {entrega.Entidad:00}" : "Entidad sin registro")),
-            (entrega.Acumulada ? "Respuestas entregadas" : "Detenciones precargadas", (entrega.Recibidos + entrega.NoRecibidos).ToString("N0", Cultura)),
-            ("Recibidas por fiscalía", entrega.Recibidos.ToString("N0", Cultura)),
-            ("No recibidas por fiscalía", entrega.NoRecibidos.ToString("N0", Cultura))
+            (previo ? "Registros por cargar" : "Registros cargados por Fiscalía",
+                (entrega.Recibidos + entrega.NoRecibidos).ToString("N0", Cultura))
         };
         if(!entrega.Acumulada)
             campos.Insert(2, ("Periodo de entrega", $"{entrega.Inicio:dd/MM/yyyy} al {entrega.Fin:dd/MM/yyyy}"));
