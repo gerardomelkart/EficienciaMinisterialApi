@@ -66,7 +66,7 @@ public sealed class ValidacionFiscalia(int esperados)
                 }
                 var captura = Enumerable.Range(Origen.Length + 1, Respuesta.Length).Select(Valor).ToArray();
                 if(captura.All(string.IsNullOrEmpty)) continue;
-                if(Valor(ColumnaReferencia + 1) != (origen.VersionFiscalia?.ToString() ?? ""))
+                if(Valor(ColumnaReferencia + 1) != VersionPlantilla(origen))
                 {
                     Error(11, "La respuesta cambió desde la descarga. Descargue la plantilla vigente.");
                     continue;

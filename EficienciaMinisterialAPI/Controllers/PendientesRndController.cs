@@ -233,6 +233,13 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
             """, new { periodo.Inicio, periodo.Fin }, tx);
         if(referenciaDuplicada is long referenciaEnConflicto)
             return Conflict(new { mensaje = $"La referencia {referenciaEnConflicto} coincide con un registro de otra quincena." });
+        await db.ExecuteAsync($"""
+            SELECT r.id, r.folio_rnd,r.nombre_detenido,r.fecha_detencion,r.estado_cruce,
+                CAST({DatosRelacionales.CoincidenciasRnd} AS nvarchar(max)) AS coincidencias
+            INTO #OrigenFiscalia
+            FROM primer_respondiente.registro r JOIN #CambiosRnd x ON x.id=r.id
+            JOIN fiscalia.respuesta s ON s.registro=r.id AND s.vigente=1;
+            """, transaction: tx);
         await db.ExecuteAsync("""
             UPDATE r SET folio_rnd_original=COALESCE(r.folio_rnd_original,r.folio_rnd),
                 folio_rnd=x.folio,nombre_detenido=x.nombre,fecha_detencion=x.fecha,estado_cruce=x.estado,
@@ -251,6 +258,15 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
             WHERE c.estado='CONFIRMADA' AND c.vigente=1;
             """, transaction: tx);
         await DatosRelacionales.GuardarCrucesAsync(db, (Microsoft.Data.SqlClient.SqlTransaction)tx, crucesGuardados);
+        await DatosRelacionales.InvalidarRespuestasFiscaliaAsync(db, tx, $"""
+            SELECT r.id FROM primer_respondiente.registro r JOIN #OrigenFiscalia a ON a.id=r.id
+            WHERE EXISTS (
+                SELECT r.folio_rnd,r.nombre_detenido,r.fecha_detencion,r.estado_cruce,
+                    CAST({DatosRelacionales.CoincidenciasRnd} AS nvarchar(max))
+                EXCEPT SELECT a.folio_rnd,a.nombre_detenido,a.fecha_detencion,a.estado_cruce,a.coincidencias
+            )
+            """, new { }, "CAMBIO_RND");
+        await db.ExecuteAsync("DROP TABLE #OrigenFiscalia;", transaction: tx);
         await db.ExecuteAsync("INSERT seguridad.bitacora(id_usuario,accion,id_carga) VALUES(@Id,'RECRUZAR_PENDIENTES_RND',@idCarga)",
             new { Usuario.Id, idCarga = id }, tx);
         await tx.CommitAsync();

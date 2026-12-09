@@ -37,6 +37,19 @@ Probar("Fiscalía acumulada conserva blancos, valida la bandera y rechaza revisi
     Ver(permitida.Errores.Count == 0 && permitida.NoRecibidos == 2, "No aceptó la actualización autorizada.");
     vigente.VersionFiscalia = 19;
     Ver(ValidacionFiscalia.Revisar(libro, filas, [], acumulada: true, actualizaciones: true).Errores.Count == 1, "Aceptó una versión vencida.");
+
+    vigente.VersionFiscalia = null;
+    vigente.RespuestaFiscalia = null;
+    vigente.AvisoFiscalia = 24;
+    Ver(ValidacionFiscalia.Revisar(libro, filas, [], acumulada: true).Errores.Count == 1,
+        "Aceptó el Excel anterior a la invalidación de la respuesta.");
+    using var renovado = new XLWorkbook(new MemoryStream(PlantillaFiscaliaService.Crear(filas, [], acumulada: true)));
+    var hojaRenovada = renovado.Worksheet("Seguimiento");
+    Ver(string.IsNullOrEmpty(hojaRenovada.Cell(4,11).GetString()), "Precargó la respuesta invalidada.");
+    hojaRenovada.Cell(4,11).Value = "No";
+    var recaptura = ValidacionFiscalia.Revisar(renovado, filas, [], acumulada: true);
+    Ver(recaptura.Errores.Count == 0 && recaptura.NoRecibidos == 1,
+        "La fila invalidada debe permitir una nueva respuesta con la bandera apagada.");
 });
 Probar("Corrección de origen exige la plantilla nueva completa", () =>
 {

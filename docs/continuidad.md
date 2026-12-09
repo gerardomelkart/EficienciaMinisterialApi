@@ -30,3 +30,9 @@ Consulta la [configuración de entornos](configuracion-entornos.md). El script 0
 - La plantilla junta pendientes sin límite de año y respuestas vigentes del año de la carga de origen en Ciudad de México, dentro del ámbito autorizado. Las filas nuevas en blanco se pueden entregar en otra carga.
 - En Reaperturas, el superusuario controla la bandera global de actualizaciones de Fiscalía. Inicia apagada. La API comprueba la bandera y la versión al confirmar. Cada envío genera un acuse de las respuestas procesadas.
 - En QA, probar un pendiente de un año previo, una respuesta vigente del año actual, dos filas nuevas de las cuales solo una se contesta, cierre de la bandera entre validación y confirmación y rechazo de un Excel con una versión desactualizada. Repetir con Fiscalía estatal y nacional.
+
+## Recarga de Fiscalía por registro
+
+Aplicar el script 017 después del 016 antes de publicar API y frontend. Las reaperturas de Primer Respondiente invalidan las respuestas vigentes ligadas a la carga reabierta. Pendientes RND invalida una respuesta vigente únicamente si cambian los datos de la detención o sus coincidencias. Las versiones anteriores se conservan como historial y se excluyen de las respuestas vigentes.
+
+La notificación se muestra en el acceso de Fiscalía que registró la respuesta. Las filas aparecen sin respuestas precargadas y se pueden capturar con la bandera de actualizaciones apagada. La reapertura de Primer Respondiente requiere confirmar la carga corregida antes de que sus filas vuelvan a estar disponibles para Fiscalía.

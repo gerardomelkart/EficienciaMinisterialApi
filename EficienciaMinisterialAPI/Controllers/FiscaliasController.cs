@@ -20,6 +20,15 @@ public sealed class FiscaliasController(PlantillaFiscaliaService plantillas) : C
     private bool EntidadPermitida(byte? entidad) =>
         entidad is null || (Usuario.Rol == "SUPER_USUARIO" && entidad is >= 1 and <= 32);
 
+    [HttpGet("avisos")]
+    public async Task<IActionResult> Avisos([FromQuery] long desde = 0)
+    {
+        if(!PlantillaFiscaliaService.TieneAcceso(Usuario)) return Forbid();
+        if(desde < 0) return BadRequest();
+        Response.Headers.CacheControl = "no-store";
+        return Ok(await plantillas.AvisosAsync(Usuario, desde));
+    }
+
     [HttpGet("catalogos")]
     public async Task<IActionResult> Catalogos([FromQuery] byte? entidad = null)
     {

@@ -43,6 +43,17 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
         {Elegibles} AND (s.entrega IS NULL OR ({AmbitoRespuesta} AND YEAR(c.periodo_inicio)={AnioVigente}))
         """;
 
+    public async Task<object> AvisosAsync(UsuarioInfo usuario, long desde)
+    {
+        await using var db = await factory.AbrirAsync();
+        var datos = await db.QuerySingleAsync<(long Total, long Ultimo)>($"""
+            SELECT COUNT_BIG(*), COALESCE(MAX(a.id), CAST(0 AS bigint))
+            FROM fiscalia.aviso_recarga a JOIN fiscalia.entrega t ON t.id=a.entrega
+            WHERE a.id>@desde AND {AmbitoRespuesta}
+            """, new { desde, Nacional = EsNacional(usuario), usuario.Entidad });
+        return new { datos.Total, Ultimo = datos.Ultimo.ToString() };
+    }
+
     public async Task<object> CatalogosAsync(UsuarioInfo usuario)
     {
         await using var db = await factory.AbrirAsync();
@@ -88,10 +99,14 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
                 e.nombre AS Entidad, r.autoridad_puesta AS AutoridadPuesta,
                 CASE WHEN r.tipo_fuero = 'FF' THEN 'Federal' ELSE 'Común' END AS Fuero,
                 {(incluirRnd ? DatosRelacionales.CoincidenciasRnd : "NULL")} AS Coincidencias,
-                s.entrega AS VersionFiscalia, CASE WHEN s.entrega IS NOT NULL THEN {DatosRelacionales.RespuestaFiscalia} END AS RespuestaFiscalia
+                s.entrega AS VersionFiscalia, aviso.id AS AvisoFiscalia, CASE WHEN s.entrega IS NOT NULL THEN {DatosRelacionales.RespuestaFiscalia} END AS RespuestaFiscalia
             {OrigenVigente}
             JOIN catalogo.institucion i ON i.codigo=c.institucion
             JOIN catalogo.entidad e ON e.id=r.entidad
+            OUTER APPLY (
+                SELECT TOP (1) a.id FROM fiscalia.aviso_recarga a WHERE a.registro=r.id
+                ORDER BY a.id DESC
+            ) aviso
             WHERE {Incluir}
             ORDER BY CASE WHEN s.entrega IS NULL THEN 0 ELSE 1 END, c.periodo_inicio, r.id;
             SELECT grupo AS Grupo, id AS Id, descripcion AS Descripcion FROM catalogo.opcion_ministerial
@@ -212,6 +227,9 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
         public string Descripcion { get; set; } = "";
     }
 
+    internal static string VersionPlantilla(FilaInformePr fila) =>
+        fila.VersionFiscalia?.ToString() ?? (fila.AvisoFiscalia is long aviso ? $"R{aviso}" : "");
+
     internal const int ColumnaReferencia = 38;
     internal static string[] ValoresPrecargados(FilaInformePr fila)
     {
@@ -265,7 +283,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
             if(acumulada)
             {
                 hoja.Cell(numero, ColumnaReferencia).Value = r.IdRegistro.ToString();
-                hoja.Cell(numero, ColumnaReferencia + 1).Value = r.VersionFiscalia?.ToString() ?? "";
+                hoja.Cell(numero, ColumnaReferencia + 1).Value = VersionPlantilla(r);
                 var respuesta = ValoresPrecargados(r);
                 for(var colRespuesta = 0; colRespuesta < respuesta.Length; colRespuesta++)
                     hoja.Cell(numero, Origen.Length + colRespuesta + 1).Value = respuesta[colRespuesta];

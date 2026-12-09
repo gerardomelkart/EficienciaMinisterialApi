@@ -54,6 +54,8 @@ public sealed class FilaInformePr
     [System.Text.Json.Serialization.JsonIgnore]
     public long? VersionFiscalia { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
+    public long? AvisoFiscalia { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
     public string? RespuestaFiscalia { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public long IdRegistro { get; set; }

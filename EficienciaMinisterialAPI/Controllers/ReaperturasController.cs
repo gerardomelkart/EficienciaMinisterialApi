@@ -109,6 +109,10 @@ public sealed class ReaperturasController(SqlConnectionFactory factory) : Contro
             WHERE folio=@folio AND estado='CONFIRMADA' AND vigente=1 AND reabierta=0;
             """,new { folio },tx)!=1)
             return Conflict(new { mensaje="La entrega ya fue reabierta o dejó de estar vigente. Actualice el listado." });
+        await DatosRelacionales.InvalidarRespuestasFiscaliaAsync(db, tx, """
+            SELECT r.id FROM primer_respondiente.registro r JOIN primer_respondiente.carga c ON c.id=r.id_carga
+            WHERE c.folio=@folio AND c.vigente=1 AND c.reabierta=1
+            """, new { folio }, "REAPERTURA_PR");
         await db.ExecuteAsync("INSERT seguridad.reapertura(modulo,folio,usuario) VALUES('PRIMER_RESPONDIENTE',@folio,@Id)", new { folio,usuario.Id },tx);
         await tx.CommitAsync();
         return NoContent();

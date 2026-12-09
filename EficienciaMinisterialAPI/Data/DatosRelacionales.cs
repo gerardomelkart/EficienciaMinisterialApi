@@ -37,6 +37,24 @@ internal static class DatosRelacionales
          FOR JSON PATH, WITHOUT_ARRAY_WRAPPER)
         """;
 
+    internal static async Task InvalidarRespuestasFiscaliaAsync(SqlConnection db,
+        System.Data.Common.DbTransaction tx, string registrosAfectados, object parametros, string motivo)
+    {
+        var sql = $"""
+            DECLARE @invalidadas TABLE(entrega bigint NOT NULL, registro bigint NOT NULL);
+            UPDATE s SET vigente=0
+            OUTPUT deleted.entrega,deleted.registro INTO @invalidadas
+            FROM fiscalia.respuesta s
+            JOIN ({registrosAfectados}) a ON a.id=s.registro
+            WHERE s.vigente=1;
+            INSERT fiscalia.aviso_recarga(entrega,registro,motivo)
+            SELECT entrega,registro,@motivo FROM @invalidadas;
+            """;
+        var valores = new DynamicParameters(parametros);
+        valores.Add("motivo", motivo);
+        await db.ExecuteAsync(sql, valores, tx);
+    }
+
     internal static async Task GuardarCrucesAsync(SqlConnection db, SqlTransaction tx,
         IEnumerable<(long Registro, List<CoincidenciaRnd> Cruces)> registros)
     {
