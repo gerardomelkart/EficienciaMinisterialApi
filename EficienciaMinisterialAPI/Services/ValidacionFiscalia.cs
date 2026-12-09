@@ -93,49 +93,36 @@ public sealed class ValidacionFiscalia(int esperados)
                 continue;
             }
 
-            string Binaria(int col)
+            string? Binaria(int col, bool obligatoria = true)
             {
-                var valor = TextoComparable(Valor(col));
-                if(valor == "SI") return "Sí";
-                if(valor == "NO") return "No";
-                Error(col, "Seleccione Sí o No.");
-                return "";
+                var respuesta = TextoComparable(Valor(col)) switch
+                {
+                    "SI" => "Sí",
+                    "NO" => "No",
+                    _ => null
+                };
+                if(respuesta == null && obligatoria) Error(col, "Seleccione Sí o No.");
+                return respuesta;
             }
-            var recibido = Binaria(11);
-            var datos = new Dictionary<string,string> { [columnas[10]] = recibido, [columnas[24]] = Valor(25) };
+
+            var datos = new Dictionary<string,string>();
             resultado.Respuestas[registro] = datos;
-            if(recibido == "No")
+            string? GuardarBinaria(int col, bool obligatoria = true)
             {
-                resultado.NoRecibidos++;
-                for (int col = 12; col <= 24; col++)
-                    if (Valor(col).Length > 0)
-                        Error(col, "Deje el seguimiento vacío cuando Recibido por Fiscalía es No. Puede agregar comentarios.");
+                var respuesta = Binaria(col, obligatoria);
+                if(respuesta != null) datos[columnas[col - 1]] = respuesta;
+                return respuesta;
             }
-            if(recibido != "Sí") continue;
-            resultado.Recibidos++;
-            var respuestas = Binarias.Skip(1).ToDictionary(c => c, Binaria);
-            foreach(var (columna, respuesta) in respuestas) datos[columnas[columna - 1]] = respuesta;
-            if (respuestas[17] == "No" && respuestas[23] == "Sí")
-                Error(23, "Revise la vinculación a proceso y el inicio de juicio oral para esta detención: indicó No en vinculación y Sí en juicio oral.");
-            if(respuestas[22] == "Sí" && respuestas[23] == "Sí")
-                Error(23, "No marque inicio de juicio oral si el caso se resolvió mediante procedimiento abreviado.");
-            foreach(var (grupo, col) in Grupos)
+
+            void GuardarCatalogo(int col, bool obligatorio = true)
             {
                 var valor = Valor(col);
                 if(valor.Length == 0)
                 {
-                    if(col == 13 && respuestas[12] == "Sí" || col == 16 && respuestas[15] == "No" || col == 18 && respuestas[17] == "No")
-                        Error(col, "Seleccione el motivo correspondiente.");
-                    continue;
+                    if(obligatorio) Error(col, "Seleccione el motivo correspondiente.");
+                    return;
                 }
-                if (col == 13 && respuestas[12] == "No")
-                    Error(col, "Indicó No en libertad ministerial. Revise esa respuesta o deje vacío el motivo de libertad.");
-                if (col == 16 && respuestas[15] == "Sí")
-                    Error(col, "Indicó que la detención fue legal. Revise esa respuesta o deje vacío el motivo de detención ilegal.");
-                if (col == 18 && respuestas[17] == "Sí")
-                    Error(col, "Indicó que hubo vinculación a proceso. Revise esa respuesta o deje vacío el motivo de no vinculación.");
-                if (col == 18 && respuestas[12] == "No" && TextoComparable(valor) == "LIBERTADENSEDEMINISTERIAL")
-                    Error(col, "El motivo de no vinculación indica libertad en sede ministerial, pero respondió No en libertad ministerial.");
+                var grupo = Grupos.First(g => g.Columna == col).Grupo;
                 var valores = col == 20 ? valor.Split(';', StringSplitOptions.TrimEntries) : new[] { valor };
                 var canonicas = new List<string>();
                 foreach(var opcion in valores)
@@ -143,16 +130,58 @@ public sealed class ValidacionFiscalia(int esperados)
                     var claveOpcion = TextoComparable(opcion);
                     var oficial = listas[grupo].FirstOrDefault(o => TextoComparable(o.Descripcion) == claveOpcion);
                     if(oficial != null) canonicas.Add(oficial.Descripcion);
-                    if(claveOpcion.Length == 0 || oficial == null) Error(col, "Use una opción del catálogo.");
-                    else if(col == 20 && claveOpcion == "XIVPRISIONPREVENTIVA" && respuestas[19] == "No")
-                        Error(col, "Seleccionó prisión preventiva y respondió No en prisión preventiva.");
-                    // IDs de sentencia condenatoria y absolutoria en juicio oral en catalogo.opcion_ministerial.
-                    else if(col == 24 && oficial.Id is 1 or 2 &&
-                            (respuestas[22] != "No" || respuestas[23] != "Sí"))
-                        Error(col, "Una sentencia en juicio oral requiere Inicio de juicio oral = Sí y Procedimiento abreviado = No.");
+                    else Error(col, "Use una opción del catálogo.");
                 }
                 datos[columnas[col - 1]] = string.Join("; ", canonicas);
             }
+
+            // El seguimiento opcional se conserva aunque alguna etapa no aplique.
+            for(var col = 21; col <= 23; col++) GuardarBinaria(col, obligatoria: false);
+            for(var col = 24; col <= 25; col++)
+            {
+                var valor = Valor(col);
+                if(valor.Length > 0) datos[columnas[col - 1]] = valor;
+            }
+
+            var recibido = GuardarBinaria(11);
+            if(recibido == "No") resultado.NoRecibidos++;
+            if(recibido != "Sí") continue;
+            resultado.Recibidos++;
+
+            var libertad = GuardarBinaria(12);
+            if(libertad == null) continue;
+            if(libertad == "Sí")
+            {
+                GuardarCatalogo(13);
+                datos[columnas[13]] = "No";
+                continue;
+            }
+
+            var audiencia = GuardarBinaria(14);
+            if(audiencia == null) continue;
+            if(audiencia == "No")
+            {
+                Error(14, "Seleccione Sí en Audiencia inicial cuando Libertad ministerial sea No.");
+                continue;
+            }
+
+            var legal = GuardarBinaria(15);
+            if(legal == null) continue;
+            if(legal == "No")
+            {
+                GuardarCatalogo(16);
+                continue;
+            }
+
+            var vinculacion = GuardarBinaria(17);
+            if(vinculacion == null) continue;
+            if(vinculacion == "No")
+            {
+                GuardarCatalogo(18);
+                continue;
+            }
+
+            if(GuardarBinaria(19) == "Sí") GuardarCatalogo(20, obligatorio: false);
         }
         if(acumulada)
         {

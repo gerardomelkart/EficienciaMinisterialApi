@@ -71,44 +71,31 @@ Probar("Fiscalía: campos obligatorios, catálogos y consistencia entre respuest
     };
     using var libro = new XLWorkbook(new MemoryStream(PlantillaFiscaliaService.Crear(filas, opciones)));
     var hoja = libro.Worksheet("Seguimiento");
-    var binarias = new[] { 11, 12, 14, 15, 17, 19, 21, 22, 23 };
+    int[] obligatorias = [11, 12, 14, 15, 17, 19];
 
     void Caso(string nombre, bool valido, params (int Columna, string Valor)[] cambios)
     {
         for(var col = 11; col <= 25; col++) hoja.Cell(3, col).Value = "";
-        foreach(var col in binarias) hoja.Cell(3, col).Value = col is 11 or 15 or 17 ? "Sí" : "No";
+        foreach(var col in obligatorias) hoja.Cell(3, col).Value = col is 12 or 19 ? "No" : "Sí";
         foreach(var (col, valor) in cambios) hoja.Cell(3, col).Value = valor;
         var errores = ValidacionFiscalia.Revisar(libro, filas, opciones).Errores;
         Ver((errores.Count == 0) == valido, nombre + ": " + string.Join(" / ", errores.Select(e => e.Detalle)));
     }
 
-    Caso("Recibido con campos opcionales vacíos", true);
-    foreach(var col in binarias) Caso($"Campo obligatorio {col}", false, (col, ""));
-    Caso("No recibido con comentarios", true, [.. binarias.Select(c => (c, c == 11 ? "No" : "")), (25, "Comentario")]);
-    Caso("No recibido con seguimiento", false, (11, "No"));
+    Caso("Ruta completa sin campos opcionales", true);
+    foreach(var col in obligatorias) Caso($"Campo obligatorio de la ruta completa {col}", false, (col, ""));
+    Caso("No recibido ignora seguimiento", true, (11, "No"), (12, "Otro valor"), (24, "Conclusión"), (25, "Comentario"));
     Caso("Libertad sin motivo", false, (12, "Sí"));
-    Caso("Libertad con motivo", true, (12, "Sí"), (13, "Motivo válido"));
-    Caso("Motivo de libertad sin libertad", false, (13, "Motivo válido"));
+    Caso("Libertad con motivo omite etapas posteriores", true, (12, "Sí"), (13, "Motivo válido"), (14, ""), (15, "Otro valor"));
+    Caso("Audiencia inversa de libertad", false, (14, "No"));
     Caso("Detención ilegal sin motivo", false, (15, "No"));
-    Caso("Detención ilegal con motivo", true, (15, "No"), (16, "Motivo válido"));
-    Caso("Detención legal con motivo de ilegalidad", false, (16, "Motivo válido"));
+    Caso("Detención ilegal con motivo omite vinculación", true, (15, "No"), (16, "Motivo válido"), (17, ""));
     Caso("No vinculación sin motivo", false, (17, "No"));
-    Caso("Vinculación con motivo de no vinculación", false, (18, "LIBERTAD EN SEDE MINISTERIAL"));
-    Caso("Motivo de no vinculación contradice libertad", false, (17, "No"), (18, "LIBERTAD EN SEDE MINISTERIAL"));
-    Caso("No vinculación con motivo consistente", true, (12, "Sí"), (13, "Motivo válido"), (17, "No"), (18, "LIBERTAD EN SEDE MINISTERIAL"));
-    Caso("Juicio oral sin vinculación", false, (12, "Sí"), (13, "Motivo válido"), (17, "No"), (18, "LIBERTAD EN SEDE MINISTERIAL"), (23, "Sí"));
-    Caso("Medida fuera del catálogo", false, (20, "Valor ajeno"));
-    Caso("Medida contradice prisión preventiva", false, (20, "XIV. PRISIÓN PREVENTIVA"));
-    Caso("Medida coincide con prisión preventiva", true, (19, "Sí"), (20, "XIV. PRISIÓN PREVENTIVA"));
-    Caso("Procedimiento abreviado con juicio oral", false, (22, "Sí"), (23, "Sí"));
-    foreach(var sentencia in new[] { "Sentencia oral A", "Sentencia oral B" })
-    {
-        Caso("Sentencia oral con juicio iniciado", true, (23, "Sí"), (24, sentencia));
-        Caso("Sentencia oral sin juicio iniciado", false, (24, sentencia));
-        Caso("Sentencia oral con abreviado", false, (22, "Sí"), (23, "Sí"), (24, sentencia));
-    }
-    Caso("Otra conclusión de catálogo", true, (24, "Sobreseimiento"));
-    Caso("Conclusión fuera del catálogo", false, (24, "Valor ajeno"));
+    Caso("No vinculación con motivo omite prisión", true, (17, "No"), (18, "LIBERTAD EN SEDE MINISTERIAL"), (19, ""));
+    Caso("Sin prisión preventiva ignora medida", true, (20, "Valor ajeno"));
+    Caso("Con prisión preventiva valida medida informada", false, (19, "Sí"), (20, "Valor ajeno"));
+    Caso("Con prisión preventiva y medida de catálogo", true, (19, "Sí"), (20, "XIV. PRISIÓN PREVENTIVA"));
+    Caso("Seguimiento final opcional sin validaciones cruzadas", true, (22, "Sí"), (23, "Sí"), (24, "Conclusión libre"));
 });
 Probar("Primer login obligatorio excepto cuentas con acceso de superusuario", () =>
 {
