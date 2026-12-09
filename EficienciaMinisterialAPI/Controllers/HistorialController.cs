@@ -12,7 +12,7 @@ namespace EficienciaMinisterialAPI.Controllers;
 [Route("api/historial/cargas")]
 public sealed class HistorialController(SqlConnectionFactory factory) : ControllerBase
 {
-    private const string Entregas = """
+    private static readonly string Entregas = $"""
         SELECT CONVERT(varchar(36), c.id) Id, 'Primer respondiente' Modulo, c.folio,
             c.id_usuario UsuarioId, u.usuario, c.periodo_inicio Inicio, c.periodo_fin Fin,
             c.confirmado_utc Fecha, CASE WHEN @EntidadConsulta IS NULL THEN c.total_registros ELSE
@@ -33,7 +33,7 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
         UNION ALL
         SELECT CONVERT(varchar(36), e.id), N'Fiscalía', CONCAT('EM-FIS-',YEAR(e.inicio),'-',e.id),
             e.usuario, u.usuario, e.inicio, e.fin, e.fecha, e.recibidos+e.no_recibidos,
-            COALESCE(n.nombre,N'Nacional'), 0, e.recibidos, e.acumulada, e.entidad
+            COALESCE({DatosRelacionales.EntidadesEntregaFiscalia},n.nombre,N'Entidad sin registro'), 0, e.recibidos, e.acumulada, e.entidad
         FROM fiscalia.entrega e JOIN seguridad.usuario u ON u.id=e.usuario
         LEFT JOIN catalogo.entidad n ON n.id=e.entidad
         WHERE e.vigente=1 AND e.reabierta=0
@@ -64,24 +64,25 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
 
     private UsuarioInfo Usuario => (UsuarioInfo)HttpContext.Items["Usuario"]!;
 
+    private static string Modulo(bool fiscalia) => fiscalia ? "Fiscalía" : "Primer respondiente";
+
     private static byte? EntidadConsulta(UsuarioInfo usuario) =>
         usuario.Ambito == "ESTATAL" ? usuario.Entidad : null;
 
     [HttpGet]
-    public async Task<IActionResult> Consultar()
+    public async Task<IActionResult> Consultar([FromQuery] bool? fiscalia = null)
     {
         await using var db = await factory.AbrirAsync();
-        var entregas = await db.QueryAsync<Entrega>(Entregas, new { UsuarioActivo = Usuario.Id, Usuario.Rol, Usuario.Ambito, Usuario.Institucion, EntidadConsulta = EntidadConsulta(Usuario) });
-        var filas = entregas.GroupBy(e => (e.UsuarioId, e.Inicio, e.Fin, Lote: e.Acumulada ? e.Id : null)).Select(g =>
-        {
-            var primera = g.OrderBy(e => e.Fecha).ThenBy(e => e.Folio).First();
-            return new {
-                id = primera.Id, acuseModulo = primera.Modulo, primera.Usuario, primera.Inicio, primera.Fin,
-                modulo = string.Join(" / ", g.Select(e => e.Modulo).Distinct()),
-                folio = primera.Folio, registros = g.Sum(e => (long)e.Registros),
-                fecha = DateTime.SpecifyKind(g.Max(e => e.Fecha), DateTimeKind.Utc)
-            };
-        }).OrderByDescending(e => e.fecha);
+        var entregas = await db.QueryAsync<Entrega>($"""
+            WITH entregas AS ({Entregas})
+            SELECT * FROM entregas WHERE @modulo IS NULL OR Modulo=@modulo
+            ORDER BY Fecha DESC, Folio;
+            """, new { UsuarioActivo = Usuario.Id, Usuario.Rol, Usuario.Ambito, Usuario.Institucion,
+                EntidadConsulta = EntidadConsulta(Usuario), modulo = fiscalia is null ? null : Modulo(fiscalia.Value) });
+        var filas = entregas.Select(e => new {
+            e.Id, acuseModulo = e.Modulo, e.Modulo, e.Usuario, e.Inicio, e.Fin, e.Folio, e.Registros, e.Alcance,
+            fecha = DateTime.SpecifyKind(e.Fecha, DateTimeKind.Utc)
+        });
         Response.Headers.CacheControl = "no-store";
         return Ok(filas);
     }
@@ -93,10 +94,10 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
         if(entregas.Count == 0) return NotFound();
         Response.Headers.CacheControl = "no-store";
         var origen = entregas[0];
-        if(origen.Acumulada)
+        if(fiscalia)
         {
             var entrega = new PlantillaFiscaliaService.Entrega(long.Parse(origen.Id), origen.Inicio, origen.Fin,
-                origen.Fecha, origen.Recibidos, origen.Registros - origen.Recibidos, origen.EntidadFiscalia, Acumulada: true);
+                origen.Fecha, origen.Recibidos, origen.Registros - origen.Recibidos, origen.EntidadFiscalia, origen.Acumulada) { Alcance = origen.Alcance };
             return File(AcuseCargaService.CrearFiscalia(entrega), "application/pdf", $"Acuse_{entrega.Folio}.pdf");
         }
         return File(AcuseCargaService.CrearPorPeriodo(entregas), "application/pdf",
@@ -108,12 +109,8 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
         await using var db = await factory.AbrirAsync();
         var entregas = (await db.QueryAsync<Entrega>($"""
             WITH entregas AS ({Entregas})
-            SELECT e.* FROM entregas e JOIN entregas origen ON origen.UsuarioId=e.UsuarioId
-                AND origen.Inicio=e.Inicio AND origen.Fin=e.Fin
-                AND ((origen.Acumulada=0 AND e.Acumulada=0) OR (origen.Modulo=e.Modulo AND origen.Id=e.Id))
-            WHERE origen.Id=@id AND origen.Modulo=@modulo
-            ORDER BY e.Fecha,e.Folio;
-            """, new { UsuarioActivo = usuario.Id, usuario.Rol, usuario.Ambito, usuario.Institucion, EntidadConsulta = EntidadConsulta(usuario), id, modulo = fiscalia ? "Fiscalía" : "Primer respondiente" })).ToList();
+            SELECT * FROM entregas WHERE Id=@id AND Modulo=@modulo;
+            """, new { UsuarioActivo = usuario.Id, usuario.Rol, usuario.Ambito, usuario.Institucion, EntidadConsulta = EntidadConsulta(usuario), id, modulo = Modulo(fiscalia) })).ToList();
         foreach(var entrega in entregas.Where(e => e.Modulo == "Primer respondiente"))
         {
             var entidades = await db.QueryAsync<string>("""

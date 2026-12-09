@@ -84,18 +84,12 @@ public sealed class FiscaliasController(PlantillaFiscaliaService plantillas) : C
         => Procesar(archivo, true, entidad);
 
     [HttpGet("entregas/{id:long}/acuse")]
-    public async Task<IActionResult> Acuse(long id, [FromServices] EficienciaMinisterialAPI.Data.SqlConnectionFactory factory)
+    public async Task<IActionResult> Acuse(long id)
     {
         if(!PlantillaFiscaliaService.TieneAcceso(Usuario)) return Forbid();
         var entrega = await plantillas.AcuseAsync(Usuario, id);
         if(entrega == null) return NotFound();
-        if(entrega.Acumulada)
-            return File(AcuseCargaService.CrearFiscalia(entrega), "application/pdf", $"Acuse_{entrega.Folio}.pdf");
-        var consolidado = await HistorialController.ObtenerAcuseAsync(factory, Usuario, id.ToString(), true);
-        if(consolidado.Count > 0)
-            return File(AcuseCargaService.CrearPorPeriodo(consolidado), "application/pdf",
-                $"Acuse_{consolidado[0].Inicio:yyyy-MM-dd}_al_{consolidado[0].Fin:yyyy-MM-dd}.pdf");
-        return File(AcuseCargaService.CrearFiscalia(entrega), "application/pdf", $"Acuse_Fiscalia_{entrega.Inicio:dd-MM-yyyy}_al_{entrega.Fin:dd-MM-yyyy}.pdf");
+        return File(AcuseCargaService.CrearFiscalia(entrega), "application/pdf", $"Acuse_{entrega.Folio}.pdf");
     }
 
     private async Task<IActionResult> Procesar(IFormFile archivo, bool confirmar, byte? entidad)
@@ -129,7 +123,8 @@ public sealed class FiscaliasController(PlantillaFiscaliaService plantillas) : C
                 var entidadAcuse = usuarioCarga.Ambito == "ESTATAL" ? usuarioCarga.Entidad : null;
                 previo = AcuseCargaService.CrearFiscalia(new(0, procesadas.Min(f => f.PeriodoInicio),
                     procesadas.Max(f => f.PeriodoFin), DateTime.UtcNow, resultado.Recibidos, resultado.NoRecibidos, entidadAcuse)
-                    { Acumulada = true }, previo: true);
+                    { Acumulada = true, Alcance = string.Join(", ", procesadas.Select(f => f.Entidad).Distinct().Order()) },
+                    previo: true);
             }
             return Ok(new { resultado.Omitidos, resultado.Esperados, resultado.Recibidos, resultado.NoRecibidos, resultado.Errores, previo });
         }

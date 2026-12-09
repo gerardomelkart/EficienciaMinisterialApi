@@ -56,7 +56,7 @@ public sealed class AcuseCargaService
         doc.y -= 20;
         foreach(var (campo, valor) in new[] {
             ("Folio", previo ? "Pendiente de confirmación" : entrega.Folio),
-            ("Alcance", entrega.Entidad.HasValue ? $"Estatal · Clave de entidad {entrega.Entidad:00}" : "Nacional"),
+            ("Alcance", entrega.Alcance ?? (entrega.Entidad.HasValue ? $"Clave de entidad {entrega.Entidad:00}" : "Entidad sin registro")),
             (entrega.Acumulada ? "Rango de origen" : "Periodo de entrega", $"{entrega.Inicio:dd/MM/yyyy} al {entrega.Fin:dd/MM/yyyy}"),
             (entrega.Acumulada ? "Respuestas entregadas" : "Detenciones precargadas", (entrega.Recibidos + entrega.NoRecibidos).ToString("N0", Cultura)),
             ("Recibidas por fiscalía", entrega.Recibidos.ToString("N0", Cultura)),

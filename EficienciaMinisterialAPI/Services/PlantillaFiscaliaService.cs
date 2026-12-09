@@ -123,6 +123,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
     public sealed record Entrega(long Id, DateTime Inicio, DateTime Fin, DateTime Fecha, int Recibidos, int NoRecibidos, byte? Entidad, bool Acumulada = false)
     {
         public int Omitidos { get; init; }
+        public string? Alcance { get; init; }
         public string Folio => $"EM-FIS-{Inicio:yyyy}-{Id}";
     }
 
@@ -131,8 +132,14 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
     public async Task<Entrega?> AcuseAsync(UsuarioInfo usuario, long id)
     {
         await using var db = await factory.AbrirAsync();
-        return await db.QuerySingleOrDefaultAsync<Entrega>($"SELECT {CamposEntrega} FROM fiscalia.entrega WHERE id=@id AND vigente=1 AND (@super=1 OR (@nacional=1 AND entidad IS NULL) OR (@nacional=0 AND entidad=@entidad))",
+        var entrega = await db.QuerySingleOrDefaultAsync<Entrega>($"SELECT {CamposEntrega} FROM fiscalia.entrega WHERE id=@id AND vigente=1 AND (@super=1 OR (@nacional=1 AND entidad IS NULL) OR (@nacional=0 AND entidad=@entidad))",
             new { id, super = usuario.Rol == "SUPER_USUARIO", nacional = EsNacional(usuario), usuario.Entidad });
+        if(entrega == null) return null;
+        var alcance = await db.QuerySingleAsync<string?>($"""
+            SELECT COALESCE({DatosRelacionales.EntidadesEntregaFiscalia},n.nombre)
+            FROM fiscalia.entrega e LEFT JOIN catalogo.entidad n ON n.id=e.entidad WHERE e.id=@id;
+            """, new { id });
+        return entrega with { Alcance = alcance };
     }
 
     public async Task<(Entrega? Entrega, ValidacionFiscalia Revision)> ConfirmarAsync(UsuarioInfo usuario, XLWorkbook libro)

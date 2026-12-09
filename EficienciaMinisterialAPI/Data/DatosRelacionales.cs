@@ -18,6 +18,14 @@ internal static class DatosRelacionales
          ORDER BY m.orden FOR JSON PATH)
         """;
 
+    internal const string EntidadesEntregaFiscalia = """
+        (SELECT STRING_AGG(CONVERT(nvarchar(max), entidades.nombre), N', ')
+            WITHIN GROUP (ORDER BY entidades.nombre)
+         FROM (SELECT DISTINCT n.nombre FROM fiscalia.respuesta s
+               JOIN primer_respondiente.registro r ON r.id=s.registro
+               JOIN catalogo.entidad n ON n.id=r.entidad WHERE s.entrega=e.id) entidades)
+        """;
+
     internal const string RespuestaFiscalia = """
         (SELECT CASE s.recibido_por_fiscalia WHEN 1 THEN N'Sí' WHEN 0 THEN N'No' END AS [RECIBIDO POR FISCALÍA],
             CASE s.libertad_ministerial WHEN 1 THEN N'Sí' WHEN 0 THEN N'No' END AS [LIBERTAD MINISTERIAL],
