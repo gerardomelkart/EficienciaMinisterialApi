@@ -119,7 +119,13 @@ public sealed class ValidacionFiscalia(int esperados)
                 var valor = Valor(col);
                 if(valor.Length == 0)
                 {
-                    if(obligatorio) Error(col, col == 20 ? "Seleccione al menos una medida cautelar." : "Seleccione el motivo correspondiente.");
+                    if(obligatorio) Error(col, col switch
+                    {
+                        13 => "Seleccione el motivo de libertad ministerial.",
+                        16 => "Marcó No en Detención legal. Seleccione un motivo en MOTIVO DETENCIÓN ILEGAL.",
+                        18 => "Seleccione el motivo de no vinculación a proceso.",
+                        _ => "Seleccione al menos una medida cautelar."
+                    });
                     return;
                 }
                 var grupo = Grupos.First(g => g.Columna == col).Grupo;
@@ -132,6 +138,8 @@ public sealed class ValidacionFiscalia(int esperados)
                     if(oficial == null) Error(col, "Use una opción del catálogo.");
                     else if(excluirPrisionPreventiva && claveOpcion == "XIVPRISIONPREVENTIVA")
                         Error(col, "Seleccione una medida cautelar distinta de prisión preventiva.");
+                    else if(col == 18 && claveOpcion == "LIBERTADENSEDEMINISTERIAL")
+                        Error(col, "El motivo de no vinculación indica libertad en sede ministerial, pero respondió No en libertad ministerial.");
                     else canonicas.Add(oficial.Descripcion);
                 }
                 datos[columnas[col - 1]] = string.Join("; ", canonicas);
@@ -159,6 +167,9 @@ public sealed class ValidacionFiscalia(int esperados)
                 continue;
             }
 
+            if(Valor(13).Length > 0)
+                Error(13, "Deje vacío Motivo libertad cuando Libertad ministerial sea No.");
+
             var audiencia = GuardarBinaria(14);
             if(audiencia == null) continue;
             if(audiencia == "No")
@@ -175,13 +186,36 @@ public sealed class ValidacionFiscalia(int esperados)
                 continue;
             }
 
+            if(Valor(16).Length > 0)
+                Error(16, "Deje vacío Motivo detención ilegal cuando Detención legal sea Sí.");
+
             var vinculacion = GuardarBinaria(17);
             if(vinculacion == null) continue;
+            var juicio = datos.GetValueOrDefault(columnas[22]);
+            var abreviado = datos.GetValueOrDefault(columnas[21]);
+            if(vinculacion == "No" && juicio == "Sí")
+                Error(23, "Revise la vinculación a proceso y el inicio de juicio oral: indicó No en vinculación y Sí en juicio oral.");
+            if(abreviado == "Sí" && juicio == "Sí")
+                Error(23, "No marque inicio de juicio oral si el caso se resolvió mediante procedimiento abreviado.");
+
+            var conclusion = Valor(24);
+            if(conclusion.Length > 0)
+            {
+                var opcion = listas["DESCRIPCION_CONCLUSION"].FirstOrDefault(o =>
+                    TextoComparable(o.Descripcion) == TextoComparable(conclusion));
+                if(opcion == null) Error(24, "Use una opción del catálogo.");
+                else if(opcion.Id is 1 or 2 && (abreviado != "No" || juicio != "Sí"))
+                    Error(24, "Una sentencia en juicio oral requiere Inicio de juicio oral = Sí y Procedimiento abreviado = No.");
+                else datos[columnas[23]] = opcion.Descripcion;
+            }
             if(vinculacion == "No")
             {
                 GuardarCatalogo(18);
                 continue;
             }
+
+            if(Valor(18).Length > 0)
+                Error(18, "Deje vacío Motivo no vinculación cuando Vinculación a proceso sea Sí.");
 
             var prision = GuardarBinaria(19);
             if(prision != null) GuardarCatalogo(20, obligatorio: prision == "No", excluirPrisionPreventiva: prision == "No");

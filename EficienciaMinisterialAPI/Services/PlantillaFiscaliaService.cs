@@ -327,7 +327,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
             actualizaciones ? "Se permite corregir las respuestas precargadas mientras permanezca activa la autorización." :
                 "Las respuestas precargadas aparecen en gris y sus cambios se rechazan mientras la autorización esté desactivada.",
             "Si recibió la detención, continúe hasta la etapa que corresponda. Registre el motivo si hubo libertad ministerial, si la detención fue ilegal o si no hubo vinculación. Si no hubo prisión preventiva, seleccione al menos una medida cautelar distinta de prisión preventiva.",
-            "De MASC a Comentarios, puede llenar los campos que correspondan aunque una etapa anterior no aplique.",
+            "De MASC a Comentarios, los campos son opcionales. Cuando se alcance la vinculación, la conclusión informada debe estar en el catálogo y ser consistente con el procedimiento abreviado y el juicio oral.",
             "Conserve los datos de origen y las referencias de la plantilla. Separe las medidas cautelares con punto y coma."
         ];
         for(var j = 0; j < instrucciones.Length; j++) guia.Cell(j + 1, 1).Value = instrucciones[j];

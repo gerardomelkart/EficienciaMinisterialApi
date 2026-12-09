@@ -64,6 +64,7 @@ Probar("Fiscalía: campos obligatorios, catálogos y consistencia entre respuest
         new() { Grupo = "MOTIVOS_LIBERTAD", Id = 1, Descripcion = "Motivo válido" },
         new() { Grupo = "DETENCION_ILEGAL", Id = 1, Descripcion = "Motivo válido" },
         new() { Grupo = "MOTIVO_NO_VINCULACION", Id = 1, Descripcion = "LIBERTAD EN SEDE MINISTERIAL" },
+        new() { Grupo = "MOTIVO_NO_VINCULACION", Id = 2, Descripcion = "FENECER TÉRMINO CONSTITUCIONAL" },
         new() { Grupo = "MEDIDA_CAUTELAR", Id = 1, Descripcion = "Presentación periódica" },
         new() { Grupo = "MEDIDA_CAUTELAR", Id = 14, Descripcion = "XIV. PRISIÓN PREVENTIVA" },
         new() { Grupo = "DESCRIPCION_CONCLUSION", Id = 1, Descripcion = "Sentencia oral A" },
@@ -93,14 +94,22 @@ Probar("Fiscalía: campos obligatorios, catálogos y consistencia entre respuest
     Caso("Detención ilegal sin motivo", false, (15, "No"));
     Caso("Detención ilegal con motivo omite vinculación", true, (15, "No"), (16, "Motivo válido"), (17, ""));
     Caso("No vinculación sin motivo", false, (17, "No"));
-    Caso("No vinculación con motivo omite prisión", true, (17, "No"), (18, "LIBERTAD EN SEDE MINISTERIAL"), (19, ""));
+    Caso("No vinculación con motivo omite prisión", true, (17, "No"), (18, "FENECER TÉRMINO CONSTITUCIONAL"), (19, ""));
+    Caso("El motivo de no vinculación contradice libertad", false, (17, "No"), (18, "LIBERTAD EN SEDE MINISTERIAL"));
+    Caso("Juicio oral sin vinculación", false, (17, "No"), (18, "FENECER TÉRMINO CONSTITUCIONAL"), (23, "Sí"));
+    Caso("Motivo de libertad colocado en una ruta sin libertad", false, (13, "Motivo válido"));
+    Caso("Motivo de detención ilegal con detención legal", false, (16, "Motivo válido"));
+    Caso("Motivo de no vinculación con vinculación afirmativa", false, (18, "FENECER TÉRMINO CONSTITUCIONAL"));
     Caso("Sin prisión preventiva requiere medida", false, (20, ""));
     Caso("Sin prisión preventiva valida el catálogo", false, (20, "Valor ajeno"));
     Caso("Sin prisión preventiva rechaza esa medida", false, (20, "Presentación periódica; XIV. PRISIÓN PREVENTIVA"));
     Caso("Con prisión preventiva permite medida vacía", true, (19, "Sí"), (20, ""));
     Caso("Con prisión preventiva valida medida informada", false, (19, "Sí"), (20, "Valor ajeno"));
     Caso("Con prisión preventiva y medida de catálogo", true, (19, "Sí"), (20, "XIV. PRISIÓN PREVENTIVA"));
-    Caso("Seguimiento final opcional sin validaciones cruzadas", true, (22, "Sí"), (23, "Sí"), (24, "Conclusión libre"));
+    Caso("Abreviado incompatible con juicio oral", false, (22, "Sí"), (23, "Sí"));
+    Caso("Conclusión informada fuera del catálogo", false, (24, "Conclusión libre"));
+    Caso("Sentencia oral sin juicio iniciado", false, (24, "Sentencia oral A"));
+    Caso("Sentencia oral con la ruta correcta", true, (22, "No"), (23, "Sí"), (24, "Sentencia oral A"));
 });
 Probar("Primer login obligatorio excepto cuentas con acceso de superusuario", () =>
 {
