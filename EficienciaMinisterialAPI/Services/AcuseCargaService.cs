@@ -54,14 +54,17 @@ public sealed class AcuseCargaService
         doc.Parrafo(previo ? "Revise el resumen de las respuestas antes de confirmar la entrega."
             : "Se hace constar la recepción de las respuestas de seguimiento ministerial incluidas en esta entrega.", 11, 16);
         doc.y -= 20;
-        foreach(var (campo, valor) in new[] {
+        var campos = new List<(string Campo, string Valor)>
+        {
             ("Folio", previo ? "Pendiente de confirmación" : entrega.Folio),
             ("Alcance", entrega.Alcance ?? (entrega.Entidad.HasValue ? $"Clave de entidad {entrega.Entidad:00}" : "Entidad sin registro")),
-            (entrega.Acumulada ? "Rango de origen" : "Periodo de entrega", $"{entrega.Inicio:dd/MM/yyyy} al {entrega.Fin:dd/MM/yyyy}"),
             (entrega.Acumulada ? "Respuestas entregadas" : "Detenciones precargadas", (entrega.Recibidos + entrega.NoRecibidos).ToString("N0", Cultura)),
             ("Recibidas por fiscalía", entrega.Recibidos.ToString("N0", Cultura)),
             ("No recibidas por fiscalía", entrega.NoRecibidos.ToString("N0", Cultura))
-        })
+        };
+        if(!entrega.Acumulada)
+            campos.Insert(2, ("Periodo de entrega", $"{entrega.Inicio:dd/MM/yyyy} al {entrega.Fin:dd/MM/yyyy}"));
+        foreach(var (campo, valor) in campos)
         {
             doc.Texto(campo, Izquierda, doc.y, 10, negrita: true);
             doc.y -= 18;
