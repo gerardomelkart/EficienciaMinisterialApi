@@ -131,7 +131,7 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
             FROM base b OUTER APPLY (
                 SELECT TOP (1) CONCAT('EM-FIS-',YEAR(t.inicio),'-',t.id) folio,{DatosRelacionales.RespuestaFiscalia} datos
                 FROM fiscalia.respuesta s JOIN fiscalia.entrega t ON s.entrega=t.id
-                WHERE s.registro=b.id AND t.vigente=1 AND t.reabierta=0 AND (@nacional=1 OR t.entidad=@asignada OR t.entidad IS NULL)
+                WHERE s.registro=b.id AND s.vigente=1 AND t.vigente=1 AND (@nacional=1 OR t.entidad=@asignada OR t.entidad IS NULL)
                 ORDER BY CASE WHEN t.entidad IS NULL THEN 1 ELSE 0 END, t.id DESC
             ) f ORDER BY b.Entidad,b.Corporacion,b.Entrega,b.fila,f.folio
             """,Alcance(inicio,entidad,corporacion,anio,mes,quincena),commandTimeout:180);

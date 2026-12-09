@@ -24,9 +24,9 @@ public sealed class ValidacionFiscalia(int esperados)
     private static string ClaveOrigen(FilaInformePr r) => Clave(Fecha(r.PeriodoInicio), Fecha(r.PeriodoFin),
         r.FolioEntrega, r.Corporacion, r.FolioRnd, Fecha(r.FechaDetencion), r.NombreDetenido, r.Entidad, r.AutoridadPuesta, r.Fuero);
 
-    public static ValidacionFiscalia Revisar(XLWorkbook libro, List<FilaInformePr> filas, List<Opcion> opciones, long revision = 0)
+    public static ValidacionFiscalia Revisar(XLWorkbook libro, List<FilaInformePr> filas, List<Opcion> opciones, long revision = 0, bool acumulada = false, bool actualizaciones = false)
     {
-        var resultado = new ValidacionFiscalia(filas.Count(f => !f.Atendido));
+        var resultado = new ValidacionFiscalia(acumulada ? filas.Count : filas.Count(f => !f.Atendido));
         if(revision > 0 && libro.Properties.Keywords != $"EM-FISCALIA-{revision}")
         {
             resultado.Errores.Add(new(null, "Plantilla", "La plantilla es anterior a la corrección. Descargue la plantilla vigente y complete toda la entrega."));
@@ -34,13 +34,17 @@ public sealed class ValidacionFiscalia(int esperados)
         }
         var columnas = Origen.Concat(Respuesta).ToArray();
         if(!libro.TryGetWorksheet("Seguimiento", out var hoja)
+            || (acumulada && (hoja.Cell(2, ColumnaReferencia).GetString() != "REFERENCIA"
+                || hoja.Cell(2, ColumnaReferencia + 1).GetString() != "VERSIÓN"))
             || columnas.Where((titulo, i) => hoja.Cell(2, i + 1).GetString() != titulo).Any())
         {
             resultado.Errores.Add(new(null, "Plantilla", "Descargue la plantilla vigente y conserve sus encabezados."));
             return resultado;
         }
-        var atendidas = filas.Where(f => f.Atendido).GroupBy(ClaveOrigen).ToDictionary(g => g.Key, g => g.Count());
-        var pendientes = filas.Where(f => !f.Atendido).GroupBy(ClaveOrigen).ToDictionary(g => g.Key, g => new Queue<long>(g.Select(f => f.IdRegistro)));
+        var atendidas = filas.Where(f => !acumulada && f.Atendido).GroupBy(ClaveOrigen).ToDictionary(g => g.Key, g => g.Count());
+        var pendientes = filas.Where(f => !acumulada && !f.Atendido).GroupBy(ClaveOrigen).ToDictionary(g => g.Key, g => new Queue<long>(g.Select(f => f.IdRegistro)));
+        var porId = acumulada ? filas.ToDictionary(f => f.IdRegistro) : null;
+        var vistas = new HashSet<long>();
         var listas = opciones.ToLookup(x => x.Grupo);
         foreach(var fila in hoja.RowsUsed(XLCellsUsedOptions.Contents).Where(r => r.RowNumber() >= 3))
         {
@@ -51,7 +55,33 @@ public sealed class ValidacionFiscalia(int esperados)
                 if(c.HasFormula) return "[fórmula]";
                 return i is 1 or 2 or 6 && c.DataType == XLDataType.DateTime ? Fecha(c.GetDateTime()) : c.GetString();
             }).ToArray());
-            if(!pendientes.TryGetValue(clave, out var ids) || !ids.TryDequeue(out var registro))
+            long registro;
+            if(porId != null)
+            {
+                if(!long.TryParse(Valor(ColumnaReferencia), out registro) || !porId.TryGetValue(registro, out var origen)
+                    || !vistas.Add(registro) || ClaveOrigen(origen) != clave)
+                {
+                    resultado.Errores.Add(new(fila.RowNumber(), "Precarga", "Fila repetida, modificada o ajena a la precarga vigente."));
+                    continue;
+                }
+                var captura = Enumerable.Range(Origen.Length + 1, Respuesta.Length).Select(Valor).ToArray();
+                if(captura.All(string.IsNullOrEmpty)) continue;
+                if(Valor(ColumnaReferencia + 1) != (origen.VersionFiscalia?.ToString() ?? ""))
+                {
+                    Error(11, "La respuesta cambió desde la descarga. Descargue la plantilla vigente.");
+                    continue;
+                }
+                if(origen.VersionFiscalia.HasValue)
+                {
+                    if(captura.SequenceEqual(ValoresPrecargados(origen))) continue;
+                    if(!actualizaciones)
+                    {
+                        Error(11, "Las actualizaciones de respuestas precargadas están desactivadas.");
+                        continue;
+                    }
+                }
+            }
+            else if(!pendientes.TryGetValue(clave, out var ids) || !ids.TryDequeue(out registro))
             {
                 if (atendidas.GetValueOrDefault(clave) > 0)
                 {
@@ -123,6 +153,12 @@ public sealed class ValidacionFiscalia(int esperados)
                 }
                 datos[columnas[col - 1]] = string.Join("; ", canonicas);
             }
+        }
+        if(acumulada)
+        {
+            if(resultado.Respuestas.Count == 0 && resultado.Errores.Count == 0)
+                resultado.Errores.Add(new(null, "Entrega", "Capture al menos una respuesta nueva o una actualización permitida."));
+            return resultado;
         }
         if (resultado.Esperados == 0)
             resultado.Errores.Add(new(null, "Entrega", "No quedan registros pendientes para confirmar en esta quincena."));

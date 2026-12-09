@@ -52,13 +52,13 @@ public sealed class AcuseCargaService
         doc.Parrafo("Fiscalía - Seguimiento ministerial", 12, 18);
         doc.y -= 16;
         doc.Parrafo(previo ? "Revise el resumen de las respuestas antes de confirmar la entrega."
-            : "Se hace constar la recepción de las respuestas de seguimiento ministerial correspondientes al periodo indicado.", 11, 16);
+            : "Se hace constar la recepción de las respuestas de seguimiento ministerial incluidas en esta entrega.", 11, 16);
         doc.y -= 20;
         foreach(var (campo, valor) in new[] {
             ("Folio", previo ? "Pendiente de confirmación" : entrega.Folio),
             ("Alcance", entrega.Entidad.HasValue ? $"Estatal · Clave de entidad {entrega.Entidad:00}" : "Nacional"),
-            ("Periodo de entrega", $"{entrega.Inicio:dd/MM/yyyy} al {entrega.Fin:dd/MM/yyyy}"),
-            ("Detenciones precargadas", (entrega.Recibidos + entrega.NoRecibidos).ToString("N0", Cultura)),
+            (entrega.Acumulada ? "Rango de origen" : "Periodo de entrega", $"{entrega.Inicio:dd/MM/yyyy} al {entrega.Fin:dd/MM/yyyy}"),
+            (entrega.Acumulada ? "Respuestas entregadas" : "Detenciones precargadas", (entrega.Recibidos + entrega.NoRecibidos).ToString("N0", Cultura)),
             ("Recibidas por fiscalía", entrega.Recibidos.ToString("N0", Cultura)),
             ("No recibidas por fiscalía", entrega.NoRecibidos.ToString("N0", Cultura))
         })

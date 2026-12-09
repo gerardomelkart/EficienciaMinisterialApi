@@ -13,6 +13,31 @@ void Probar(string nombre, Action accion)
     catch(Exception e) { fallos++; Console.WriteLine("ERROR " + nombre + ": " + e.Message); }
 }
 void Ver(bool valor, string mensaje) { if(!valor) throw new Exception(mensaje); }
+Probar("Fiscalía acumulada conserva blancos, valida la bandera y rechaza revisiones vencidas", () =>
+{
+    var fecha = new DateTime(2026, 10, 1);
+    FilaInformePr Fila(long id) => new()
+    {
+        IdRegistro = id, FolioEntrega = "EM-PR-1",
+        PeriodoInicio = fecha, PeriodoFin = fecha.AddDays(14), FechaDetencion = fecha
+    };
+    var vigente = Fila(2);
+    vigente.VersionFiscalia = 18;
+    vigente.RespuestaFiscalia = """{"RECIBIDO POR FISCALÍA":"No","COMENTARIOS":"Respuesta anterior"}""";
+    var filas = new List<FilaInformePr> { Fila(1), vigente, Fila(3) };
+    using var libro = new XLWorkbook(new MemoryStream(PlantillaFiscaliaService.Crear(filas, [], acumulada: true)));
+    var hoja = libro.Worksheet("Seguimiento");
+    Ver(hoja.Cell(4,25).GetString() == "Respuesta anterior", "No precargó la respuesta vigente.");
+    hoja.Cell(3,11).Value = "No";
+    var nueva = ValidacionFiscalia.Revisar(libro, filas, [], acumulada: true);
+    Ver(nueva.Errores.Count == 0 && nueva.NoRecibidos == 1, "Debe guardar solo la fila nueva contestada.");
+    hoja.Cell(4,25).Value = "Corrección";
+    Ver(ValidacionFiscalia.Revisar(libro, filas, [], acumulada: true).Errores.Count == 1, "Aceptó una corrección con bandera apagada.");
+    var permitida = ValidacionFiscalia.Revisar(libro, filas, [], acumulada: true, actualizaciones: true);
+    Ver(permitida.Errores.Count == 0 && permitida.NoRecibidos == 2, "No aceptó la actualización autorizada.");
+    vigente.VersionFiscalia = 19;
+    Ver(ValidacionFiscalia.Revisar(libro, filas, [], acumulada: true, actualizaciones: true).Errores.Count == 1, "Aceptó una versión vencida.");
+});
 Probar("Corrección de origen exige la plantilla nueva completa", () =>
 {
     var inicio = new DateTime(2026, 10, 1);

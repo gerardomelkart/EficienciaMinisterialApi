@@ -23,3 +23,10 @@ Prueba de regresión de Fiscalía. Con dos avisos en quincenas distintas, descar
 ## Publicación
 
 Consulta la [configuración de entornos](configuracion-entornos.md). El script 015 de BD reinicia datos de DEV y se excluye de la publicación rutinaria. En cada entrega registra fecha, ambiente, commits por repositorio, SQL aplicado y resultado de la prueba.
+
+## Fiscalía acumulada
+
+- Aplicar el script 016 de EficienciaMinisterialBD sobre el esquema relacional existente antes de publicar API y frontend juntos. El script conserva las respuestas y acuses anteriores y cierra las reaperturas de Fiscalía preexistentes.
+- La plantilla junta pendientes sin límite de año y respuestas vigentes del año de la carga de origen en Ciudad de México, dentro del ámbito autorizado. Las filas nuevas en blanco se pueden entregar en otra carga.
+- En Reaperturas, el superusuario controla la bandera global de actualizaciones de Fiscalía. Inicia apagada. La API comprueba la bandera y la versión al confirmar. Cada envío genera un acuse de las respuestas procesadas.
+- En QA, probar un pendiente de un año previo, una respuesta vigente del año actual, dos filas nuevas de las cuales solo una se contesta, cierre de la bandera entre validación y confirmación y rechazo de un Excel con una versión desactualizada. Repetir con Fiscalía estatal y nacional.

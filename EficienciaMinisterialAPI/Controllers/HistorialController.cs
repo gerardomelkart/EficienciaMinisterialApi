@@ -19,7 +19,7 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
                 (SELECT COUNT(*) FROM primer_respondiente.registro r WHERE r.id_carga=c.id AND r.entidad=@EntidadConsulta) END Registros, c.institucion Alcance,
             (SELECT COUNT(*) FROM primer_respondiente.registro r WHERE r.id_carga=c.id AND r.estado_cruce='LOCALIZADO'
                 AND (@EntidadConsulta IS NULL OR r.entidad=@EntidadConsulta)) Localizados,
-            0 Recibidos
+            0 Recibidos, CAST(0 AS bit) Acumulada, CAST(NULL AS tinyint) EntidadFiscalia
         FROM primer_respondiente.carga c JOIN seguridad.usuario u ON u.id=c.id_usuario
         WHERE c.estado='CONFIRMADA' AND c.vigente=1 AND c.reabierta=0
           AND (@Rol='SUPER_USUARIO' OR (@Rol='CONSULTA'
@@ -33,7 +33,7 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
         UNION ALL
         SELECT CONVERT(varchar(36), e.id), N'Fiscalía', CONCAT('EM-FIS-',YEAR(e.inicio),'-',e.id),
             e.usuario, u.usuario, e.inicio, e.fin, e.fecha, e.recibidos+e.no_recibidos,
-            COALESCE(n.nombre,N'Nacional'), 0, e.recibidos
+            COALESCE(n.nombre,N'Nacional'), 0, e.recibidos, e.acumulada, e.entidad
         FROM fiscalia.entrega e JOIN seguridad.usuario u ON u.id=e.usuario
         LEFT JOIN catalogo.entidad n ON n.id=e.entidad
         WHERE e.vigente=1 AND e.reabierta=0
@@ -57,6 +57,8 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
         public string Alcance { get; set; } = "";
         public int Localizados { get; set; }
         public int Recibidos { get; set; }
+        public byte? EntidadFiscalia { get; set; }
+        public bool Acumulada { get; set; }
         public string Entidades { get; set; } = "";
     }
 
@@ -70,7 +72,7 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
     {
         await using var db = await factory.AbrirAsync();
         var entregas = await db.QueryAsync<Entrega>(Entregas, new { UsuarioActivo = Usuario.Id, Usuario.Rol, Usuario.Ambito, Usuario.Institucion, EntidadConsulta = EntidadConsulta(Usuario) });
-        var filas = entregas.GroupBy(e => (e.UsuarioId, e.Inicio, e.Fin)).Select(g =>
+        var filas = entregas.GroupBy(e => (e.UsuarioId, e.Inicio, e.Fin, Lote: e.Acumulada ? e.Id : null)).Select(g =>
         {
             var primera = g.OrderBy(e => e.Fecha).ThenBy(e => e.Folio).First();
             return new {
@@ -90,6 +92,13 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
         var entregas = await ObtenerAcuseAsync(factory, Usuario, id, fiscalia);
         if(entregas.Count == 0) return NotFound();
         Response.Headers.CacheControl = "no-store";
+        var origen = entregas[0];
+        if(origen.Acumulada)
+        {
+            var entrega = new PlantillaFiscaliaService.Entrega(long.Parse(origen.Id), origen.Inicio, origen.Fin,
+                origen.Fecha, origen.Recibidos, origen.Registros - origen.Recibidos, origen.EntidadFiscalia, Acumulada: true);
+            return File(AcuseCargaService.CrearFiscalia(entrega), "application/pdf", $"Acuse_{entrega.Folio}.pdf");
+        }
         return File(AcuseCargaService.CrearPorPeriodo(entregas), "application/pdf",
             $"Acuse_{entregas[0].Inicio:yyyy-MM-dd}_al_{entregas[0].Fin:yyyy-MM-dd}.pdf");
     }
@@ -101,6 +110,7 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
             WITH entregas AS ({Entregas})
             SELECT e.* FROM entregas e JOIN entregas origen ON origen.UsuarioId=e.UsuarioId
                 AND origen.Inicio=e.Inicio AND origen.Fin=e.Fin
+                AND ((origen.Acumulada=0 AND e.Acumulada=0) OR (origen.Modulo=e.Modulo AND origen.Id=e.Id))
             WHERE origen.Id=@id AND origen.Modulo=@modulo
             ORDER BY e.Fecha,e.Folio;
             """, new { UsuarioActivo = usuario.Id, usuario.Rol, usuario.Ambito, usuario.Institucion, EntidadConsulta = EntidadConsulta(usuario), id, modulo = fiscalia ? "Fiscalía" : "Primer respondiente" })).ToList();

@@ -14,10 +14,10 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
     private static bool EsNacional(UsuarioInfo usuario) =>
         usuario.Ambito == "NACIONAL" || (usuario.Rol == "SUPER_USUARIO" && usuario.Entidad is null);
 
-    private static object Alcance(UsuarioInfo usuario, DateTime? inicio = null, DateTime? fin = null) => new
+    private static object Alcance(UsuarioInfo usuario) => new
     {
         Nacional = EsNacional(usuario),
-        usuario.Entidad, inicio = inicio?.Date, fin = fin?.Date
+        usuario.Entidad
     };
 
     private const string Elegibles = """
@@ -26,189 +26,131 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
         AND (@Nacional = 1 OR r.entidad = @Entidad)
         """;
 
-    // La otra fiscalía no puede absorber las filas reservadas para una recarga completa.
-    private const string Reservada = """
-        EXISTS (SELECT 1 FROM fiscalia.entrega f
-            JOIN seguridad.reapertura a ON a.modulo IN ('FISCALIA_ORIGEN','FISCALIA_RND') AND a.folio=CONCAT('EM-FIS-',YEAR(f.inicio),'-',f.id)
-            WHERE f.vigente=1 AND f.reabierta=1 AND f.inicio=c.periodo_inicio AND f.fin=c.periodo_fin
-            AND ((@Nacional=1 AND f.entidad=r.entidad) OR
-                (@Nacional=0 AND f.entidad IS NULL AND EXISTS (
-                    SELECT 1 FROM fiscalia.respuesta s JOIN primer_respondiente.registro previo ON previo.id=s.registro
-                    JOIN primer_respondiente.carga origen ON origen.id=previo.id_carga
-                    WHERE s.entrega=f.id AND previo.entidad=r.entidad AND origen.institucion=c.institucion))))
+    internal const string LeerBandera =
+        "SELECT actualizaciones_permitidas FROM fiscalia.configuracion WHERE id=1";
+    private const string AnioVigente =
+        "YEAR(SYSUTCDATETIME() AT TIME ZONE 'UTC' AT TIME ZONE 'Central Standard Time (Mexico)')";
+    private const string AmbitoEntrega =
+        "((@Nacional=1 AND entidad IS NULL) OR (@Nacional=0 AND entidad=@Entidad))";
+    private const string AmbitoRespuesta =
+        "((@Nacional=1 AND t.entidad IS NULL) OR (@Nacional=0 AND t.entidad=@Entidad))";
+    private static readonly string OrigenVigente = $"""
+        FROM primer_respondiente.carga c JOIN primer_respondiente.registro r ON r.id_carga=c.id
+        LEFT JOIN fiscalia.respuesta s ON s.registro=r.id AND s.vigente=1
+        LEFT JOIN fiscalia.entrega t ON t.id=s.entrega
         """;
-
-    private static async Task<long> RevisionOrigenAsync(UsuarioInfo usuario, DateTime inicio, DateTime fin,
-        Microsoft.Data.SqlClient.SqlConnection db, System.Data.Common.DbTransaction tx)
-    {
-        using var datos = await db.QueryMultipleAsync("""
-            SELECT f.id INTO #recarga FROM fiscalia.entrega f
-            WHERE vigente=1 AND reabierta=1 AND inicio=@inicio AND fin=@fin
-            AND ((@Nacional=1 AND entidad IS NULL) OR (@Nacional=0 AND entidad=@Entidad));
-            SELECT TOP 1 c.folio FROM #recarga f JOIN fiscalia.respuesta s ON s.entrega=f.id
-            JOIN primer_respondiente.registro r ON r.id=s.registro JOIN primer_respondiente.carga c ON c.id=r.id_carga
-            WHERE c.vigente=1 AND c.reabierta=1;
-            SELECT COALESCE(MAX(a.id),0) FROM #recarga f JOIN seguridad.reapertura a
-            ON a.folio=CONCAT('EM-FIS-',YEAR(@inicio),'-',f.id) AND a.modulo IN ('FISCALIA_ORIGEN','FISCALIA_RND');
-            DROP TABLE #recarga;
-            """, Alcance(usuario,inicio,fin), tx);
-        var pendiente = await datos.ReadFirstOrDefaultAsync<string>();
-        var revision = await datos.ReadSingleAsync<long>();
-        if(pendiente != null)
-            throw new ArgumentException($"Primer Respondiente debe confirmar la corrección de {pendiente}. Después descargue la plantilla y presente la entrega completa.");
-        return revision;
-    }
-
-    private const string Atendido = """
-        EXISTS (SELECT 1 FROM fiscalia.respuesta s JOIN fiscalia.entrega t ON t.id=s.entrega
-                WHERE s.registro=r.id AND t.vigente=1 AND t.reabierta=0)
+    private static readonly string Incluir = $"""
+        {Elegibles} AND (s.entrega IS NULL OR ({AmbitoRespuesta} AND YEAR(c.periodo_inicio)={AnioVigente}))
         """;
 
     public async Task<object> CatalogosAsync(UsuarioInfo usuario)
     {
-        if(!TieneAcceso(usuario)) throw new UnauthorizedAccessException();
         await using var db = await factory.AbrirAsync();
-        var periodos = (await db.QueryAsync<PeriodoInfo>($"""
-            SELECT DISTINCT c.periodo_inicio AS Inicio, c.periodo_fin AS Fin
-            FROM primer_respondiente.carga c JOIN primer_respondiente.registro r ON r.id_carga = c.id
-            WHERE {Elegibles} AND NOT {Reservada} AND NOT {Atendido} ORDER BY Inicio DESC;
-            """, Alcance(usuario))).ToList();
-        var entregas = (await db.QueryAsync<Entrega>($"SELECT {CamposEntrega} FROM fiscalia.entrega WHERE vigente=1 AND reabierta=0 AND ((@Nacional=1 AND entidad IS NULL) OR (@Nacional=0 AND entidad=@Entidad)) ORDER BY inicio DESC", Alcance(usuario))).ToList();
-        var confirmados = entregas.Select(p => (p.Inicio, p.Fin)).ToHashSet();
-        periodos.RemoveAll(p => confirmados.Contains((p.Inicio, p.Fin)));
-        var enCorreccion = (await db.QueryAsync<PeriodoInfo>("""
-            SELECT DISTINCT f.inicio, f.fin FROM fiscalia.entrega f
-            JOIN fiscalia.respuesta s ON s.entrega=f.id
-            JOIN primer_respondiente.registro r ON r.id=s.registro
-            JOIN primer_respondiente.carga c ON c.id=r.id_carga
-            WHERE f.vigente=1 AND f.reabierta=1 AND c.vigente=1 AND c.reabierta=1
-            AND ((@Nacional=1 AND f.entidad IS NULL) OR (@Nacional=0 AND f.entidad=@Entidad))
-            ORDER BY f.inicio DESC
-            """, Alcance(usuario))).ToList();
-        var pendientesOrigen = enCorreccion.Select(p => (p.Inicio,p.Fin)).ToHashSet();
-        periodos.RemoveAll(p => pendientesOrigen.Contains((p.Inicio,p.Fin)));
-        var avisos = await db.QueryAsync<(DateTime Inicio, DateTime Fin, long Revision)>("""
-            SELECT f.inicio, f.fin, MAX(a.id) AS Revision FROM fiscalia.entrega f
-            JOIN seguridad.reapertura a ON a.folio=CONCAT('EM-FIS-',YEAR(f.inicio),'-',f.id)
-            WHERE f.vigente=1 AND f.reabierta=1 AND a.modulo='FISCALIA_RND'
-            AND ((@Nacional=1 AND f.entidad IS NULL) OR (@Nacional=0 AND f.entidad=@Entidad))
-            GROUP BY f.inicio, f.fin
-            ORDER BY f.inicio DESC;
+        using var datos = await db.QueryMultipleAsync($"""
+            {LeerBandera};
+            SELECT COUNT_BIG(*) {OrigenVigente} WHERE {Incluir};
+            SELECT {CamposEntrega} FROM fiscalia.entrega
+            WHERE vigente=1 AND {AmbitoEntrega} ORDER BY id DESC;
             """, Alcance(usuario));
-        return new { periodos, entregas, enCorreccion, avisos = avisos
-            .Where(p => !pendientesOrigen.Contains((p.Inicio,p.Fin)))
-            .Select(p => new { p.Inicio, p.Fin, Revision = p.Revision.ToString() }) };
+        return new
+        {
+            actualizacionesPermitidas = await datos.ReadSingleAsync<bool>(),
+            disponibles = await datos.ReadSingleAsync<long>(),
+            entregas = await datos.ReadAsync<Entrega>()
+        };
     }
 
-    public async Task<(byte[]? Archivo, int Total)> DescargarAsync(UsuarioInfo usuario, DateTime inicio, DateTime fin)
+    public async Task<byte[]?> DescargarAsync(UsuarioInfo usuario)
     {
-        var (filas, opciones, revision) = await ObtenerDatosAsync(usuario, inicio, fin);
-        filas.RemoveAll(f => f.Atendido);
-        if(filas.Count == 0) return (null, 0);
-        var archivo = Crear(filas, opciones, revision);
+        var datos = await ObtenerDatosAsync(usuario, incluirRnd: true);
+        if(datos.Filas.Count == 0) return null;
+        var archivo = Crear(datos.Filas, datos.Opciones, acumulada: true, actualizaciones: datos.Actualizaciones);
         await using var db = await factory.AbrirAsync();
         await db.ExecuteAsync("INSERT seguridad.bitacora(id_usuario, accion) VALUES(@id, 'DESCARGAR_PLANTILLA_FISCALIA');", new { id = usuario.Id });
-        return (archivo, filas.Count);
+        return archivo;
     }
 
-    public async Task<(List<FilaInformePr> Filas, List<Opcion> Opciones, long Revision)> ObtenerDatosAsync(UsuarioInfo usuario, DateTime inicio, DateTime fin)
+    public async Task<(List<FilaInformePr> Filas, List<Opcion> Opciones, bool Actualizaciones)> ObtenerDatosAsync(UsuarioInfo usuario, bool incluirRnd = false)
     {
-        if(!TieneAcceso(usuario)) throw new UnauthorizedAccessException();
         await using var db = await factory.AbrirAsync();
-        await using var tx = await db.BeginTransactionAsync();
-        var revision = await RevisionOrigenAsync(usuario, inicio, fin, db, tx);
-        var datos = await LeerAsync(usuario, inicio, fin, db, tx);
-        await tx.CommitAsync();
-        return (datos.Filas, datos.Opciones, revision);
+        return await LeerAsync(usuario, db, null, incluirRnd);
     }
 
-    private async Task<(List<FilaInformePr> Filas, List<Opcion> Opciones)> LeerAsync(UsuarioInfo usuario, DateTime inicio, DateTime fin,
-        Microsoft.Data.SqlClient.SqlConnection db, System.Data.Common.DbTransaction? tx)
+    private static async Task<(List<FilaInformePr> Filas, List<Opcion> Opciones, bool Actualizaciones)> LeerAsync(
+        UsuarioInfo usuario, Microsoft.Data.SqlClient.SqlConnection db, System.Data.Common.DbTransaction? tx, bool incluirRnd = false)
     {
-        var filas = (await db.QueryAsync<FilaInformePr>($"""
-            SELECT CAST(CASE WHEN {Atendido} THEN 1 ELSE 0 END AS bit) AS Atendido, r.estado_cruce AS EstadoCruce, r.id AS IdRegistro, c.periodo_inicio AS PeriodoInicio, c.periodo_fin AS PeriodoFin,
+        using var datos = await db.QueryMultipleAsync($"""
+            {LeerBandera};
+            SELECT TOP ({XLHelper.MaxRowNumber - 1}) r.estado_cruce AS EstadoCruce, r.id AS IdRegistro,
+                c.periodo_inicio AS PeriodoInicio, c.periodo_fin AS PeriodoFin,
                 c.folio AS FolioEntrega, i.nombre AS Corporacion, r.folio_rnd AS FolioRnd,
                 r.fecha_detencion AS FechaDetencion, r.nombre_detenido AS NombreDetenido,
                 e.nombre AS Entidad, r.autoridad_puesta AS AutoridadPuesta,
-                CASE WHEN r.tipo_fuero = 'FF' THEN 'Federal' ELSE 'Común' END AS Fuero, {DatosRelacionales.CoincidenciasRnd} AS Coincidencias
-            FROM primer_respondiente.carga c JOIN primer_respondiente.registro r ON r.id_carga = c.id
-            JOIN catalogo.institucion i ON i.codigo = c.institucion
-            JOIN catalogo.entidad e ON e.id = r.entidad
-            WHERE {Elegibles} AND NOT {Reservada} AND c.periodo_inicio = @inicio AND c.periodo_fin = @fin
-            ORDER BY c.institucion, r.entidad, c.folio, r.fila;
-            """, Alcance(usuario, inicio, fin), transaction: tx, commandTimeout: 180)).ToList();
-        if(filas.Count > XLHelper.MaxRowNumber - 2) throw new ArgumentException("Seleccione un periodo con menos registros para generar Excel.");
-        var opciones = (await db.QueryAsync<Opcion>("""
+                CASE WHEN r.tipo_fuero = 'FF' THEN 'Federal' ELSE 'Común' END AS Fuero,
+                {(incluirRnd ? DatosRelacionales.CoincidenciasRnd : "NULL")} AS Coincidencias,
+                s.entrega AS VersionFiscalia, CASE WHEN s.entrega IS NOT NULL THEN {DatosRelacionales.RespuestaFiscalia} END AS RespuestaFiscalia
+            {OrigenVigente}
+            JOIN catalogo.institucion i ON i.codigo=c.institucion
+            JOIN catalogo.entidad e ON e.id=r.entidad
+            WHERE {Incluir}
+            ORDER BY CASE WHEN s.entrega IS NULL THEN 0 ELSE 1 END, c.periodo_inicio, r.id;
             SELECT grupo AS Grupo, id AS Id, descripcion AS Descripcion FROM catalogo.opcion_ministerial
-            WHERE activo = 1 AND (grupo <> 'DESCRIPCION_CONCLUSION' OR id BETWEEN 1 AND 13)
-            ORDER BY grupo, id;
-            """, transaction: tx)).ToList();
-        return (filas, opciones);
+            WHERE activo=1 AND (grupo <> 'DESCRIPCION_CONCLUSION' OR id BETWEEN 1 AND 13)
+            ORDER BY grupo,id;
+            """, Alcance(usuario), transaction: tx, commandTimeout: 180);
+        var actualizaciones = await datos.ReadSingleAsync<bool>();
+        var filas = (await datos.ReadAsync<FilaInformePr>()).ToList();
+        if(filas.Count > XLHelper.MaxRowNumber - 2)
+            throw new ArgumentException("El histórico supera el límite de filas de una plantilla Excel.");
+        return (filas, (await datos.ReadAsync<Opcion>()).ToList(), actualizaciones);
     }
 
-    public sealed record Entrega(long Id, DateTime Inicio, DateTime Fin, DateTime Fecha, int Recibidos, int NoRecibidos, byte? Entidad)
+    public sealed record Entrega(long Id, DateTime Inicio, DateTime Fin, DateTime Fecha, int Recibidos, int NoRecibidos, byte? Entidad, bool Acumulada = false)
     {
         public int Omitidos { get; init; }
         public string Folio => $"EM-FIS-{Inicio:yyyy}-{Id}";
     }
 
-    private const string CamposEntrega = "id, inicio, fin, fecha, recibidos, no_recibidos AS NoRecibidos, entidad";
-
-    public async Task<Entrega?> EntregaPeriodoAsync(UsuarioInfo usuario, DateTime inicio, DateTime fin)
-    {
-        await using var db = await factory.AbrirAsync();
-        return await db.QuerySingleOrDefaultAsync<Entrega>($"SELECT {CamposEntrega} FROM fiscalia.entrega WHERE vigente=1 AND reabierta=0 AND inicio=@inicio AND fin=@fin AND ((@Nacional=1 AND entidad IS NULL) OR (@Nacional=0 AND entidad=@Entidad))",
-            Alcance(usuario, inicio, fin));
-    }
+    private const string CamposEntrega = "id, inicio, fin, fecha, recibidos, no_recibidos AS NoRecibidos, entidad, acumulada";
 
     public async Task<Entrega?> AcuseAsync(UsuarioInfo usuario, long id)
     {
         await using var db = await factory.AbrirAsync();
-        return await db.QuerySingleOrDefaultAsync<Entrega>($"SELECT {CamposEntrega} FROM fiscalia.entrega WHERE id=@id AND vigente=1 AND reabierta=0 AND (@nacional=1 OR entidad=@entidad)",
-            new { id, nacional = usuario.Rol == "SUPER_USUARIO" || usuario.Ambito == "NACIONAL", usuario.Entidad });
+        return await db.QuerySingleOrDefaultAsync<Entrega>($"SELECT {CamposEntrega} FROM fiscalia.entrega WHERE id=@id AND vigente=1 AND (@super=1 OR (@nacional=1 AND entidad IS NULL) OR (@nacional=0 AND entidad=@entidad))",
+            new { id, super = usuario.Rol == "SUPER_USUARIO", nacional = EsNacional(usuario), usuario.Entidad });
     }
 
-    public async Task<(Entrega? Entrega, ValidacionFiscalia? Revision)> ConfirmarAsync(UsuarioInfo usuario, DateTime inicio, DateTime fin, XLWorkbook libro)
+    public async Task<(Entrega? Entrega, ValidacionFiscalia Revision)> ConfirmarAsync(UsuarioInfo usuario, XLWorkbook libro)
     {
         await using var db = await factory.AbrirAsync();
         await using var tx = await db.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
-        byte? entidad = EsNacional(usuario) ? null : usuario.Entidad;
-        var parametros = new { inicio = inicio.Date, fin = fin.Date, entidad };
         var bloqueo = await db.ExecuteScalarAsync<int>("""
             DECLARE @resultado int;
-            EXEC @resultado=sys.sp_getapplock @Resource=@recurso, @LockMode='Exclusive',
+            EXEC @resultado=sys.sp_getapplock @Resource='EM-FISCALIA-ACUMULADA', @LockMode='Exclusive',
                 @LockOwner='Transaction', @LockTimeout=30000;
             SELECT @resultado;
-            """, new { recurso = $"EM-FISCALIA-{inicio:yyyyMMdd}-{fin:yyyyMMdd}" }, tx, commandTimeout: 40);
-        if (bloqueo < 0)
+            """, transaction: tx, commandTimeout: 40);
+        if(bloqueo < 0)
         {
             var espera = new ValidacionFiscalia(0);
             espera.Errores.Add(new(null, "Entrega", "Hay otra confirmación en curso. Intente nuevamente."));
             return (null, espera);
         }
-        var previa = await db.QuerySingleOrDefaultAsync<Entrega>($"SELECT {CamposEntrega} FROM fiscalia.entrega WITH (UPDLOCK,HOLDLOCK) WHERE vigente=1 AND inicio=@inicio AND fin=@fin AND (entidad=@entidad OR (entidad IS NULL AND @entidad IS NULL))", parametros, tx);
-        if(previa != null && !await db.ExecuteScalarAsync<bool>("SELECT reabierta FROM fiscalia.entrega WHERE id=@Id", previa, tx)) return (null, null);
-        var origen = await RevisionOrigenAsync(usuario, inicio, fin, db, tx);
-        var (filas, opciones) = await LeerAsync(usuario, inicio, fin, db, tx);
-        var revision = ValidacionFiscalia.Revisar(libro, filas, opciones, origen);
-        if(filas.Count == 0 || revision.Errores.Count != 0) return (null, revision);
-        var json = System.Text.Json.JsonSerializer.Serialize(revision.Respuestas);
-        var huella = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(json));
-        if(previa != null)
-        {
-            var anterior = await db.QuerySingleAsync<byte[]>("SELECT huella FROM fiscalia.entrega WHERE id=@Id", previa, tx);
-            if(origen == 0 && anterior.SequenceEqual(huella))
-            {
-                revision.Errores.Add(new(null, "Entrega", "Las respuestas son idénticas a la entrega vigente. Cargue la corrección."));
-                return (null, revision);
-            }
-            await db.ExecuteAsync("UPDATE fiscalia.entrega SET vigente=0,reabierta=0 WHERE id=@Id", previa, tx);
-        }
+
+        var (filas, opciones, actualizaciones) = await LeerAsync(usuario, db, tx);
+        var revision = ValidacionFiscalia.Revisar(libro, filas, opciones, acumulada: true, actualizaciones: actualizaciones);
+        if(revision.Errores.Count != 0) return (null, revision);
+        var procesadas = filas.Where(f => revision.Respuestas.ContainsKey(f.IdRegistro)).ToList();
+        var inicio = procesadas.Min(f => f.PeriodoInicio);
+        var fin = procesadas.Max(f => f.PeriodoFin);
+        byte? entidad = EsNacional(usuario) ? null : usuario.Entidad;
+        var json = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(revision.Respuestas);
+        var huella = System.Security.Cryptography.SHA256.HashData(json);
         var entrega = await db.QuerySingleAsync<Entrega>($"""
-            INSERT fiscalia.entrega(inicio,fin,entidad,usuario,recibidos,no_recibidos,huella)
-            VALUES(@inicio,@fin,@entidad,@usuario,@recibidos,@noRecibidos,@huella);
+            INSERT fiscalia.entrega(inicio,fin,entidad,usuario,recibidos,no_recibidos,huella,acumulada)
+            VALUES(@inicio,@fin,@entidad,@usuario,@recibidos,@noRecibidos,@huella,1);
             SELECT {CamposEntrega} FROM fiscalia.entrega WHERE id=SCOPE_IDENTITY();
-            """, new { parametros.inicio, parametros.fin, entidad, usuario = usuario.Id, revision.Recibidos, revision.NoRecibidos, huella }, tx);
+            """, new { inicio, fin, entidad, usuario = usuario.Id, revision.Recibidos, revision.NoRecibidos, huella }, tx);
         using var tabla = new System.Data.DataTable();
         using var medidas = new System.Data.DataTable();
         foreach(var destino in new[] { tabla, medidas })
@@ -254,11 +196,13 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
                     medidas.Rows.Add(entrega.Id, registro, i + 1, opcionesMedida[i]);
             }
         }
+        foreach(var lote in procesadas.Where(f => f.VersionFiscalia.HasValue).Select(f => f.IdRegistro).Chunk(1000))
+            await db.ExecuteAsync("UPDATE fiscalia.respuesta SET vigente=0 WHERE vigente=1 AND registro IN @lote", new { lote }, tx);
         await DatosRelacionales.CopiarAsync(db, (Microsoft.Data.SqlClient.SqlTransaction)tx, tabla, "fiscalia.respuesta");
         await DatosRelacionales.CopiarAsync(db, (Microsoft.Data.SqlClient.SqlTransaction)tx, medidas, "fiscalia.respuesta_medida");
         await db.ExecuteAsync("INSERT seguridad.bitacora(id_usuario,accion) VALUES(@Id,'CONFIRMAR_ENTREGA_FISCALIA')", new { usuario.Id }, tx);
         await tx.CommitAsync();
-        return (entrega with { Omitidos = revision.Omitidos }, null);
+        return (entrega with { Omitidos = revision.Omitidos }, revision);
     }
 
     public sealed class Opcion
@@ -268,12 +212,19 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
         public string Descripcion { get; set; } = "";
     }
 
+    internal const int ColumnaReferencia = 38;
+    internal static string[] ValoresPrecargados(FilaInformePr fila)
+    {
+        var datos = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string,string>>(fila.RespuestaFiscalia ?? "{}") ?? [];
+        return Respuesta.Select(campo => datos.GetValueOrDefault(campo, "").Trim()).ToArray();
+    }
+
     internal static readonly string[] Origen = ["INICIO ENTREGA", "FIN ENTREGA", "FOLIO ENTREGA", "CORPORACIÓN", "FOLIO RND INFORMADO", "FECHA DETENCIÓN", "NOMBRE INFORMADO", "ENTIDAD DETENCIÓN", "AUTORIDAD PUESTA", "FUERO"];
     internal static readonly string[] Respuesta = ["RECIBIDO POR FISCALÍA", "LIBERTAD MINISTERIAL", "MOTIVO LIBERTAD", "AUDIENCIA INICIAL", "DETENCIÓN LEGAL", "MOTIVO DETENCIÓN ILEGAL", "VINCULACIÓN A PROCESO", "MOTIVO NO VINCULACIÓN", "PRISIÓN PREVENTIVA", "MEDIDA CAUTELAR", "MASC", "PROCEDIMIENTO ABREVIADO", "INICIO DE JUICIO ORAL", "SITUACIÓN O CONCLUSIÓN DEL PROCESO", "COMENTARIOS"];
     internal static readonly int[] Binarias = [11, 12, 14, 15, 17, 19, 21, 22, 23];
     internal static readonly (string Grupo, int Columna)[] Grupos = [("MOTIVOS_LIBERTAD", 13), ("DETENCION_ILEGAL", 16), ("MOTIVO_NO_VINCULACION", 18), ("MEDIDA_CAUTELAR", 20), ("DESCRIPCION_CONCLUSION", 24)];
 
-    public static byte[] Crear(IReadOnlyList<FilaInformePr> filas, IReadOnlyList<Opcion> opciones, long revision = 0)
+    public static byte[] Crear(IReadOnlyList<FilaInformePr> filas, IReadOnlyList<Opcion> opciones, long revision = 0, bool acumulada = false, bool actualizaciones = false)
     {
         using var libro = new XLWorkbook();
         if(revision > 0) libro.Properties.Keywords = $"EM-FISCALIA-{revision}";
@@ -288,6 +239,13 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
         hoja.Range(1, ultimaRespuesta + 1, 1, encabezados.Length).Merge().Value = "REGISTRO NACIONAL DE DETENCIONES — DATOS PRECARGADOS";
         hoja.Range(1, ultimaRespuesta + 1, 2, encabezados.Length).Style.Fill.BackgroundColor = XLColor.FromHtml("#785C36");
         for(var i = 0; i < encabezados.Length; i++) hoja.Cell(2, i + 1).Value = encabezados[i];
+        if(acumulada)
+        {
+            hoja.Cell(2, ColumnaReferencia).Value = "REFERENCIA";
+            hoja.Cell(2, ColumnaReferencia + 1).Value = "VERSIÓN";
+            hoja.Column(ColumnaReferencia).Hide();
+            hoja.Column(ColumnaReferencia + 1).Hide();
+        }
         var numero = 3;
         foreach(var r in filas)
         {
@@ -304,6 +262,14 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
             ];
             for(var colRnd = 0; colRnd < valoresRnd.Length; colRnd++)
                 hoja.Cell(numero, ultimaRespuesta + colRnd + 1).Value = string.Join("\n", cruces.Select(valoresRnd[colRnd]));
+            if(acumulada)
+            {
+                hoja.Cell(numero, ColumnaReferencia).Value = r.IdRegistro.ToString();
+                hoja.Cell(numero, ColumnaReferencia + 1).Value = r.VersionFiscalia?.ToString() ?? "";
+                var respuesta = ValoresPrecargados(r);
+                for(var colRespuesta = 0; colRespuesta < respuesta.Length; colRespuesta++)
+                    hoja.Cell(numero, Origen.Length + colRespuesta + 1).Value = respuesta[colRespuesta];
+            }
             numero++;
         }
         var ultima = Math.Max(3, numero - 1);
@@ -323,7 +289,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
         hoja.RangeUsed()!.Style.Alignment.WrapText = true;
         hoja.Row(1).Height = 30; hoja.Row(2).Height = 45;
         foreach(var columna in new[] { 1, 2, 6 }) hoja.Column(columna).Style.DateFormat.Format = "dd/MM/yyyy";
-        hoja.Range(2, 1, ultima, encabezados.Length).SetAutoFilter();
+        hoja.Range(2, 1, ultima, acumulada ? ColumnaReferencia + 1 : encabezados.Length).SetAutoFilter();
         foreach(var columna in Binarias)
         {
             var validacion = hoja.Range(3, columna, ultima, columna).CreateDataValidation();
@@ -346,8 +312,22 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
             col++;
         }
         catalogos.Columns().Width = 65; catalogos.RangeUsed()!.Style.Alignment.WrapText = true;
+        if(acumulada && !actualizaciones)
+            for(var i = 0; i < filas.Count; i++)
+            {
+                if(!filas[i].VersionFiscalia.HasValue) continue;
+                hoja.Range(i + 3, 11, i + 3, ultimaRespuesta).Style.Fill.BackgroundColor = XLColor.FromHtml("#e9edf1");
+            }
         var guia = libro.AddWorksheet("Instrucciones");
         string[] instrucciones = ["Plantilla de seguimiento de fiscalía", "Complete únicamente los campos verdes de Seguimiento. Conserve los datos reportados y todas las filas, incluso folios repetidos.", "Las fechas deben capturarse como fechas de Excel: dd/mm/aaaa. Seleccione los motivos y medidas en las listas de Catálogos.", "La plantilla incluye sólo entregas confirmadas y vigentes del periodo seleccionado, localizadas en RND y dentro del alcance territorial de su usuario. No incluye faltas administrativas ni registros no localizados o pendientes.", "Los datos originales se conservan como fueron reportados; el folio informado puede estar vacío aunque la persona haya sido localizada por nombre y fecha.", "Responda Sí o No para cada detención. Si no se recibió, pase a comentarios. Si se recibió, complete las ocho preguntas binarias y los motivos aplicables. Para registrar varias medidas, separe las opciones con punto y coma. Guarde el Excel y seleccione Validar respuestas en el sistema."];
+        if(acumulada) instrucciones = [
+            "Plantilla acumulada de Fiscalía",
+            "Incluye todos los registros pendientes y las respuestas ya registradas del año en curso para este ámbito.",
+            "Puede dejar filas nuevas completamente en blanco. Complete Sí o No y los campos que correspondan en las filas que desea entregar.",
+            actualizaciones ? "Se permite corregir las respuestas precargadas mientras permanezca activa la autorización." :
+                "Las respuestas precargadas aparecen en gris y sus cambios se rechazan mientras la autorización esté desactivada.",
+            "Conserve los datos de origen y las referencias de la plantilla. Separe las medidas cautelares con punto y coma."
+        ];
         for(var j = 0; j < instrucciones.Length; j++) guia.Cell(j + 1, 1).Value = instrucciones[j];
         guia.Column(1).Width = 110; guia.Column(1).Style.Alignment.WrapText = true;
         for(var j = 1; j <= instrucciones.Length; j++) guia.Row(j).Height = j == 1 ? 30 : 60;

@@ -241,18 +241,6 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
             DELETE c FROM primer_respondiente.coincidencia_rnd c JOIN #CambiosRnd x ON c.registro=x.id;
             DROP TABLE #CambiosRnd;
             """, new { resultado.Tabla, resultado.FechaFuente }, tx);
-        var reaperturas = 0;
-        if(entidades.Count > 0)
-            reaperturas = await db.ExecuteScalarAsync<int>("""
-                DECLARE @afectadas TABLE (id bigint);
-                UPDATE fiscalia.entrega SET reabierta=1
-                OUTPUT inserted.id INTO @afectadas
-                WHERE inicio=@Inicio AND fin=@Fin AND vigente=1
-                    AND (entidad IS NULL OR entidad IN @entidades);
-                INSERT seguridad.reapertura(modulo,folio,usuario)
-                SELECT 'FISCALIA_RND',CONCAT('EM-FIS-',YEAR(@Inicio),'-',id),@UsuarioId FROM @afectadas;
-                SELECT COUNT(*) FROM @afectadas;
-                """, new { periodo.Inicio, periodo.Fin, entidades, UsuarioId = Usuario.Id }, tx);
         await db.ExecuteAsync("""
             UPDATE r SET duplicado = CASE WHEN r.folio_rnd <> '' AND EXISTS(
                 SELECT 1 FROM primer_respondiente.registro otro
@@ -266,8 +254,8 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
         await db.ExecuteAsync("INSERT seguridad.bitacora(id_usuario,accion,id_carga) VALUES(@Id,'RECRUZAR_PENDIENTES_RND',@idCarga)",
             new { Usuario.Id, idCarga = id }, tx);
         await tx.CommitAsync();
-        logger.LogInformation("Confirmación de pendientes RND {Carga}: {Filas} filas, {Localizados} localizados, entidades {Entidades}, {Reaperturas} entregas de Fiscalía reabiertas en {Ms} ms",
-            id, originales.Count, localizados, string.Join(",", entidades), reaperturas, reloj.ElapsedMilliseconds);
+        logger.LogInformation("Confirmación de pendientes RND {Carga}: {Filas} filas, {Localizados} localizados, entidades {Entidades} en {Ms} ms",
+            id, originales.Count, localizados, string.Join(",", entidades), reloj.ElapsedMilliseconds);
         if(token is Guid confirmado) cache.Remove(confirmado);
         return Ok(new { localizados, pendientes = originales.Count - localizados, referenciasConOtraFecha, referenciasLocalizadasConOtraFecha });
     }
