@@ -64,6 +64,7 @@ Probar("Fiscalía: campos obligatorios, catálogos y consistencia entre respuest
         new() { Grupo = "MOTIVOS_LIBERTAD", Id = 1, Descripcion = "Motivo válido" },
         new() { Grupo = "DETENCION_ILEGAL", Id = 1, Descripcion = "Motivo válido" },
         new() { Grupo = "MOTIVO_NO_VINCULACION", Id = 1, Descripcion = "LIBERTAD EN SEDE MINISTERIAL" },
+        new() { Grupo = "MEDIDA_CAUTELAR", Id = 1, Descripcion = "Presentación periódica" },
         new() { Grupo = "MEDIDA_CAUTELAR", Id = 14, Descripcion = "XIV. PRISIÓN PREVENTIVA" },
         new() { Grupo = "DESCRIPCION_CONCLUSION", Id = 1, Descripcion = "Sentencia oral A" },
         new() { Grupo = "DESCRIPCION_CONCLUSION", Id = 2, Descripcion = "Sentencia oral B" },
@@ -77,6 +78,7 @@ Probar("Fiscalía: campos obligatorios, catálogos y consistencia entre respuest
     {
         for(var col = 11; col <= 25; col++) hoja.Cell(3, col).Value = "";
         foreach(var col in obligatorias) hoja.Cell(3, col).Value = col is 12 or 19 ? "No" : "Sí";
+        hoja.Cell(3, 20).Value = "Presentación periódica";
         foreach(var (col, valor) in cambios) hoja.Cell(3, col).Value = valor;
         var errores = ValidacionFiscalia.Revisar(libro, filas, opciones).Errores;
         Ver((errores.Count == 0) == valido, nombre + ": " + string.Join(" / ", errores.Select(e => e.Detalle)));
@@ -92,7 +94,10 @@ Probar("Fiscalía: campos obligatorios, catálogos y consistencia entre respuest
     Caso("Detención ilegal con motivo omite vinculación", true, (15, "No"), (16, "Motivo válido"), (17, ""));
     Caso("No vinculación sin motivo", false, (17, "No"));
     Caso("No vinculación con motivo omite prisión", true, (17, "No"), (18, "LIBERTAD EN SEDE MINISTERIAL"), (19, ""));
-    Caso("Sin prisión preventiva ignora medida", true, (20, "Valor ajeno"));
+    Caso("Sin prisión preventiva requiere medida", false, (20, ""));
+    Caso("Sin prisión preventiva valida el catálogo", false, (20, "Valor ajeno"));
+    Caso("Sin prisión preventiva rechaza esa medida", false, (20, "Presentación periódica; XIV. PRISIÓN PREVENTIVA"));
+    Caso("Con prisión preventiva permite medida vacía", true, (19, "Sí"), (20, ""));
     Caso("Con prisión preventiva valida medida informada", false, (19, "Sí"), (20, "Valor ajeno"));
     Caso("Con prisión preventiva y medida de catálogo", true, (19, "Sí"), (20, "XIV. PRISIÓN PREVENTIVA"));
     Caso("Seguimiento final opcional sin validaciones cruzadas", true, (22, "Sí"), (23, "Sí"), (24, "Conclusión libre"));

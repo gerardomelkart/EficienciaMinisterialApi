@@ -326,7 +326,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
             "Puede dejar filas nuevas completamente en blanco. Complete Sí o No y los campos que correspondan en las filas que desea entregar.",
             actualizaciones ? "Se permite corregir las respuestas precargadas mientras permanezca activa la autorización." :
                 "Las respuestas precargadas aparecen en gris y sus cambios se rechazan mientras la autorización esté desactivada.",
-            "Si recibió la detención, continúe hasta la etapa que corresponda. Registre el motivo si hubo libertad ministerial, si la detención fue ilegal o si no hubo vinculación. Si no hubo prisión preventiva, deje vacía la medida cautelar.",
+            "Si recibió la detención, continúe hasta la etapa que corresponda. Registre el motivo si hubo libertad ministerial, si la detención fue ilegal o si no hubo vinculación. Si no hubo prisión preventiva, seleccione al menos una medida cautelar distinta de prisión preventiva.",
             "De MASC a Comentarios, puede llenar los campos que correspondan aunque una etapa anterior no aplique.",
             "Conserve los datos de origen y las referencias de la plantilla. Separe las medidas cautelares con punto y coma."
         ];

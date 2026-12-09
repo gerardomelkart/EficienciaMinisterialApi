@@ -114,12 +114,12 @@ public sealed class ValidacionFiscalia(int esperados)
                 return respuesta;
             }
 
-            void GuardarCatalogo(int col, bool obligatorio = true)
+            void GuardarCatalogo(int col, bool obligatorio = true, bool excluirPrisionPreventiva = false)
             {
                 var valor = Valor(col);
                 if(valor.Length == 0)
                 {
-                    if(obligatorio) Error(col, "Seleccione el motivo correspondiente.");
+                    if(obligatorio) Error(col, col == 20 ? "Seleccione al menos una medida cautelar." : "Seleccione el motivo correspondiente.");
                     return;
                 }
                 var grupo = Grupos.First(g => g.Columna == col).Grupo;
@@ -129,8 +129,10 @@ public sealed class ValidacionFiscalia(int esperados)
                 {
                     var claveOpcion = TextoComparable(opcion);
                     var oficial = listas[grupo].FirstOrDefault(o => TextoComparable(o.Descripcion) == claveOpcion);
-                    if(oficial != null) canonicas.Add(oficial.Descripcion);
-                    else Error(col, "Use una opción del catálogo.");
+                    if(oficial == null) Error(col, "Use una opción del catálogo.");
+                    else if(excluirPrisionPreventiva && claveOpcion == "XIVPRISIONPREVENTIVA")
+                        Error(col, "Seleccione una medida cautelar distinta de prisión preventiva.");
+                    else canonicas.Add(oficial.Descripcion);
                 }
                 datos[columnas[col - 1]] = string.Join("; ", canonicas);
             }
@@ -181,7 +183,8 @@ public sealed class ValidacionFiscalia(int esperados)
                 continue;
             }
 
-            if(GuardarBinaria(19) == "Sí") GuardarCatalogo(20, obligatorio: false);
+            var prision = GuardarBinaria(19);
+            if(prision != null) GuardarCatalogo(20, obligatorio: prision == "No", excluirPrisionPreventiva: prision == "No");
         }
         if(acumulada)
         {
