@@ -18,7 +18,7 @@ public static class InformePrimerRespondienteExcel
         if(tabla is not ("ambas" or "resumen" or "registros")) throw new ArgumentException("Seleccione una tabla válida.");
         using var libro = new XLWorkbook();
         var resumen = libro.AddWorksheet("Resumen");
-        string[] cabeceras = ["INICIO ENTREGA", "FIN ENTREGA", "CORPORACION", "ENTREGAS", "REGISTROS REPORTADOS", "FOLIOS INFORMADOS DISTINTOS", "LOCALIZADOS RND", "NO LOCALIZADOS", "PENDIENTES DE CRUCE", "REGISTROS MARCADOS DUPLICADOS"];
+        string[] cabeceras = ["INICIO ENTREGA", "FIN ENTREGA", "CORPORACION", "ENTREGAS", "REGISTROS REPORTADOS", "FOLIOS INFORMADOS DISTINTOS", "LOCALIZADOS RND", "NO LOCALIZADOS", "PENDIENTES DE CRUCE", "REGISTROS MARCADOS DUPLICADOS", "FOLIOS RND LOCALIZADOS DISTINTOS"];
         for(var i = 0; i < cabeceras.Length; i++) resumen.Cell(1, i + 1).Value = cabeceras[i];
         var fila = 2;
         foreach(var r in informe.Resumen)
@@ -27,12 +27,12 @@ public static class InformePrimerRespondienteExcel
             resumen.Cell(fila, 3).Value = r.Corporacion; resumen.Cell(fila, 4).Value = r.Entregas;
             resumen.Cell(fila, 5).Value = r.Registros; resumen.Cell(fila, 6).Value = r.Folios;
             resumen.Cell(fila, 7).Value = r.Localizados; resumen.Cell(fila, 8).Value = r.NoLocalizados;
-            resumen.Cell(fila, 9).Value = r.Pendientes; resumen.Cell(fila, 10).Value = r.Duplicados;
+            resumen.Cell(fila, 9).Value = r.Pendientes; resumen.Cell(fila, 10).Value = r.Duplicados; resumen.Cell(fila, 11).Value = r.FoliosLocalizados;
             fila++;
         }
         resumen.Columns(1, 2).Style.DateFormat.Format = "dd/MM/yyyy";
         var detalle = libro.AddWorksheet("Registros");
-        string[] campos = ["INICIO ENTREGA", "FIN ENTREGA", "FOLIO ENTREGA", "CORPORACION", "FOLIO RND INFORMADO", "FECHA DETENCION", "NOMBRE INFORMADO", "ENTIDAD DETENCION", "AUTORIDAD PUESTA", "FUERO", "ESTADO CRUCE", "MARCADO DUPLICADO", "FECHA FUENTE RND"];
+        string[] campos = ["INICIO ENTREGA", "FIN ENTREGA", "FOLIO ENTREGA", "CORPORACION", "FOLIO RND INFORMADO", "FECHA DETENCION", "NOMBRE INFORMADO", "ENTIDAD DETENCION", "AUTORIDAD PUESTA", "FUERO", "ESTADO CRUCE", "MARCADO DUPLICADO", "FECHA FUENTE RND", "FOLIO RND LOCALIZADO", "MÉTODO DE LOCALIZACIÓN RND"];
         for(var i = 0; i < campos.Length; i++) detalle.Cell(1, i + 1).Value = campos[i];
         fila = 2;
         foreach(var r in informe.Registros)
@@ -44,8 +44,10 @@ public static class InformePrimerRespondienteExcel
             detalle.Cell(fila, 9).Value = r.AutoridadPuesta; detalle.Cell(fila, 10).Value = r.Fuero;
             detalle.Cell(fila, 11).Value = r.EstadoCruce switch
             {
-                "LOCALIZADO" => "Localizado en RND", "NO_LOCALIZADO" => "No localizado", _ => "Pendiente de cruce"
+                "LOCALIZADO" => "Localizado en RND", "NO_LOCALIZADO" => "No localizado", "POR_REVISAR" => "Por revisar", _ => "Pendiente de cruce"
             }; detalle.Cell(fila, 12).Value = r.Duplicado ? "SI" : "NO";
+            detalle.Cell(fila, 14).Value = r.FolioLocalizado;
+            detalle.Cell(fila, 15).Value = r.MetodoRnd;
             if(r.FechaFuente.HasValue) detalle.Cell(fila, 13).Value = r.FechaFuente.Value;
             fila++;
         }

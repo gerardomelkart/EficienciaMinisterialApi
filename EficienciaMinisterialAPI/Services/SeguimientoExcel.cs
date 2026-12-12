@@ -6,7 +6,7 @@ namespace EficienciaMinisterialAPI.Services;
 
 internal static class SeguimientoExcel
 {
-    internal static readonly string[] Columnas = ["ENTIDAD", "num", "id_key", "corporacion_reporta", "nombre_detenido_corporacion", "fecha_detencion_corporacion", "folio_RND", "num_detenido", "num_detencion", "nombre_detenido", "fecha_detencion", "municipio_detencion", "tipo_fuero", "id_puesta", "autoridad_puesta", "motivo_detencion", "tipo detención", "recibido_por_fiscalia", "libertad_sede_ministerial", "razon_libertad", "audiencia_inicial", "legal_detencion", "motivo_no_legal", "vinculacion_proceso", "motivo_no_vinculacion", "prision_preventiva", "medida_cautelar", "MASC", "procedimiento_abreviado", "inicia_juicio", "descripcion_conclusion", "comentarios", "Entrega de primer respondiente", "Folio RND informado", "Cruce RND", "Entrega de Fiscalía"];
+    internal static readonly string[] Columnas = ["ENTIDAD", "num", "id_key", "corporacion_reporta", "nombre_detenido_corporacion", "fecha_detencion_corporacion", "folio_RND", "num_detenido", "num_detencion", "nombre_detenido", "fecha_detencion", "municipio_detencion", "tipo_fuero", "id_puesta", "autoridad_puesta", "motivo_detencion", "tipo detención", "recibido_por_fiscalia", "libertad_sede_ministerial", "razon_libertad", "audiencia_inicial", "legal_detencion", "motivo_no_legal", "vinculacion_proceso", "motivo_no_vinculacion", "prision_preventiva", "medida_cautelar", "MASC", "procedimiento_abreviado", "inicia_juicio", "descripcion_conclusion", "comentarios", "Entrega de primer respondiente", "Folio RND informado", "Cruce RND", "Entrega de Fiscalía", "Método de localización RND"];
 
     internal static string[] Proyectar(Fila r, int indice, bool incluirFiscalia)
     {
@@ -18,7 +18,7 @@ internal static class SeguimientoExcel
             Campo(c=>c.IdDetencion),Campo(c=>c.NombrePr),Campo(c=>c.FechaDetencion?.ToString("yyyy-MM-dd")),
             Campo(c=>c.Municipio),Campo(c=>c.Fuero),Campo(c=>c.IdPuesta),Campo(c=>c.Autoridad),Campo(c=>c.Motivo),Campo(c=>c.Tipo)}
             .Concat(PlantillaFiscaliaService.Respuesta.Select(c=>respuestas?.GetValueOrDefault(c) ?? ""))
-            .Concat(new[]{r.Entrega,r.Folio,r.Cruce,!incluirFiscalia ? "" : r.FolioFiscalia ?? (r.Cruce=="LOCALIZADO"?"Pendiente":"No aplica")}).ToArray();
+            .Concat(new[]{r.Entrega,r.Folio,r.Cruce,!incluirFiscalia ? "" : r.FolioFiscalia ?? (r.Cruce=="LOCALIZADO"?"Pendiente":"No aplica"),string.Join(", ", cruces.Select(c=>c.Metodo).Distinct())}).ToArray();
     }
 
     internal static byte[] Crear(List<string[]> filas)

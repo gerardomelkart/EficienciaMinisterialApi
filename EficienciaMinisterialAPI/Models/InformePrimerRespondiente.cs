@@ -34,6 +34,7 @@ public class TotalesInformePr
     public int Entregas { get; set; }
     public int Registros { get; set; }
     public int Folios { get; set; }
+    public int FoliosLocalizados { get; set; }
     public int Localizados { get; set; }
     public int NoLocalizados { get; set; }
     public int Pendientes { get; set; }
@@ -70,6 +71,8 @@ public sealed class FilaInformePr
     public string AutoridadPuesta { get; set; } = "";
     public string Fuero { get; set; } = "";
     public string EstadoCruce { get; set; } = "";
+    public string? FolioLocalizado { get; set; }
+    public string? MetodoRnd { get; set; }
     public bool Duplicado { get; set; }
     public DateTime? FechaFuente { get; set; }
 }

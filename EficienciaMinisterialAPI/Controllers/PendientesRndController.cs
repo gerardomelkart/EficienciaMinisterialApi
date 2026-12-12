@@ -19,18 +19,18 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
     private const string Pendientes = """
         FROM primer_respondiente.registro r JOIN primer_respondiente.carga c ON c.id=r.id_carga
         JOIN catalogo.entidad e ON e.id=r.entidad
-        WHERE c.estado='CONFIRMADA' AND c.vigente=1 AND c.reabierta=0 AND r.estado_cruce='NO_LOCALIZADO'
+        WHERE c.estado='CONFIRMADA' AND c.vigente=1 AND c.reabierta=0 AND r.estado_cruce IN ('NO_LOCALIZADO','POR_REVISAR')
         AND (@Rol='SUPER_USUARIO' OR (c.institucion=@Institucion
             AND (@Ambito='NACIONAL' OR (@Ambito='ESTATAL' AND r.entidad=@Entidad))))
         """;
     private const string Consulta = """
         SELECT r.id, r.fila FilaExcel, r.folio_rnd Folio, r.nombre_detenido Nombre, r.fecha_detencion Fecha,
                r.corporacion, r.entidad, c.periodo_inicio Inicio, c.periodo_fin Fin, c.folio FolioEntrega,
-               COALESCE(CONVERT(varchar(33),r.rnd_consultado_utc,126),'') Version, e.nombre EntidadReportada
+               COALESCE(CONVERT(varchar(33),r.rnd_consultado_utc,126),'') Version, e.nombre EntidadReportada, COALESCE(r.folio_rnd_original,r.folio_rnd) FolioOriginal
         """;
     private object Parametros(Guid id) => new { id, Usuario.Rol, Usuario.Institucion, Usuario.Ambito, Usuario.Entidad };
     public sealed record Fila(long Id, int FilaExcel, string Folio, string Nombre, DateTime Fecha,
-        string Corporacion, byte Entidad, DateTime Inicio, DateTime Fin, string FolioEntrega, string Version, string EntidadReportada);
+        string Corporacion, byte Entidad, DateTime Inicio, DateTime Fin, string FolioEntrega, string Version, string EntidadReportada, string FolioOriginal);
 
     private sealed record VistaPrevia(Guid Entrega, int UsuarioId, int AccesoId, List<Fila> Originales,
         List<Fila> Correcciones, ResultadoCruceRnd Cruce);
@@ -112,6 +112,8 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
                     !pendientes.Remove(referencia, out var original) || fila.Cell(5).GetString() != original.Version)
                     return BadRequest(new { mensaje = "El Excel contiene referencias repetidas, ajenas o desactualizadas. Descargue la lista vigente." });
                 var folio = fila.Cell(2).GetString().Trim();
+                if(ReglasCruceRnd.EsFaltaAdministrativa(folio))
+                    return BadRequest(new { mensaje = $"La fila {fila.RowNumber()} contiene un folio de falta administrativa." });
                 var nombre = fila.Cell(3).GetString().Trim();
                 if(!fila.Cell(4).TryGetValue<DateTime>(out var fecha) ||
                     folio.Length > 40 || nombre.Length > 300 || (folio.Length == 0 && nombre.Length == 0))
@@ -127,7 +129,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
         }
 
         var solicitudes = correcciones.Select((f, i) => new RegistroCarga(i + 1, f.Corporacion,
-            f.Folio, f.Fecha, "", f.Nombre, f.Entidad, "")).ToList();
+            f.Folio, f.Fecha, "", f.Nombre, f.Entidad, "", f.FolioOriginal)).ToList();
         ResultadoCruceRnd resultado;
         if(token is Guid previo)
         {
@@ -139,11 +141,30 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
         }
         else
         {
-            resultado = await rnd.CruzarAsync(solicitudes);
+            resultado = await rnd.CruzarAsync(solicitudes, originales[0].Inicio, originales[0].Fin, id);
         }
         if(resultado.Administrativas.Values.Any(filas => filas.Count > 0))
             return Conflict(new { mensaje = "El cruce encontró faltas administrativas. Revise la entrega mediante Reaperturas." });
 
+        var observaciones = new List<object>();
+        var enlaces = resultado.Enlaces(fila => correcciones[fila - 1].Id);
+        var metodos = resultado.Metodos;
+        for(var i = 0; i < correcciones.Count; i++)
+        {
+            int fila = i + 1;
+            long referencia = correcciones[i].Id;
+            if(resultado.Revisiones.TryGetValue(fila, out var motivo))
+                observaciones.Add(new { referencia, tipo = "Por revisar", mensaje = motivo });
+            if(resultado.FoliosFueraDePeriodo.Contains(fila))
+                observaciones.Add(new { referencia, tipo = "Advertencia", mensaje = "La fecha del folio está fuera del periodo. El folio también se buscó en RND." });
+            if(resultado.NombresConOtraFecha.Contains(fila))
+            {
+                var mensaje = resultado.Filas.ContainsKey(fila)
+                    ? "Localizado por nombre. La fecha de RND difiere de la informada o no está disponible."
+                    : "Coincidencia en RND_FA con otra fecha. El registro sigue pendiente.";
+                observaciones.Add(new { referencia, tipo = "Advertencia", mensaje });
+            }
+        }
         if(previsualizar)
         {
             var entregas = await HistorialController.ObtenerAcuseAsync(factory, Usuario, id.ToString(), false);
@@ -157,7 +178,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
             return Ok(new
             {
                 token = nuevoToken, pdf = Convert.ToBase64String(pdf), tabla = resultado.Tabla, localizados = localizadosPrevios,
-                pendientes = originales.Count - localizadosPrevios,
+                pendientes = originales.Count - localizadosPrevios, observaciones, enlaces, metodos,
                 referenciasConOtraFecha = correcciones.Where((_, i) => resultado.NombresConOtraFecha.Contains(i + 1)).Select(f => f.Id),
                 referenciasLocalizadasConOtraFecha = correcciones.Where((_, i) =>
                     resultado.NombresConOtraFecha.Contains(i + 1) && resultado.Filas.ContainsKey(i + 1)).Select(f => f.Id)
@@ -199,7 +220,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
                 if(cruces.Count > 0)
                     referenciasLocalizadasConOtraFecha.Add(fila.Id);
             }
-            var estado = cruces.Count > 0 ? "LOCALIZADO" : "NO_LOCALIZADO";
+            var estado = resultado.Estado(i + 1);
             cambios.Rows.Add(fila.Id, fila.Folio, fila.Nombre, fila.Corporacion, fila.Fecha, estado);
             crucesGuardados.Add((fila.Id, cruces));
             if(cruces.Count > 0)
@@ -246,24 +267,18 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
                 rnd_tabla=@Tabla,rnd_fecha_fuente=@FechaFuente,rnd_consultado_utc=SYSUTCDATETIME()
             FROM primer_respondiente.registro r JOIN #CambiosRnd x ON r.id=x.id;
             DELETE c FROM primer_respondiente.coincidencia_rnd c JOIN #CambiosRnd x ON c.registro=x.id;
-            DROP TABLE #CambiosRnd;
             """, new { resultado.Tabla, resultado.FechaFuente }, tx);
-        await db.ExecuteAsync("""
-            UPDATE r SET duplicado = CASE WHEN r.folio_rnd <> '' AND EXISTS(
-                SELECT 1 FROM primer_respondiente.registro otro
-                JOIN primer_respondiente.carga oc ON oc.id = otro.id_carga
-                WHERE oc.estado='CONFIRMADA' AND oc.vigente=1 AND otro.id<>r.id AND otro.folio_rnd=r.folio_rnd
-            ) THEN 1 ELSE 0 END
-            FROM primer_respondiente.registro r JOIN primer_respondiente.carga c ON c.id=r.id_carga
-            WHERE c.estado='CONFIRMADA' AND c.vigente=1;
-            """, transaction: tx);
         await DatosRelacionales.GuardarCrucesAsync(db, (Microsoft.Data.SqlClient.SqlTransaction)tx, crucesGuardados);
+        if(await DatosRelacionales.ConflictoDeFoliosAsync(db, (Microsoft.Data.SqlClient.SqlTransaction)tx, id, pendientes: true))
+            return Conflict(new { mensaje = "Un folio se asignó a otra detención. Vuelva a validar los pendientes." });
+        await db.ExecuteAsync("DROP TABLE #CambiosRnd;", transaction: tx);
+        await db.ExecuteAsync(DatosRelacionales.ActualizarDuplicadosRnd, transaction: tx);
         await DatosRelacionales.InvalidarRespuestasFiscaliaAsync(db, tx, $"""
             SELECT r.id FROM primer_respondiente.registro r JOIN #OrigenFiscalia a ON a.id=r.id
             WHERE EXISTS (
-                SELECT r.folio_rnd,r.nombre_detenido,r.fecha_detencion,r.estado_cruce,
+                SELECT r.folio_rnd,r.nombre_detenido,r.fecha_detencion,CASE WHEN r.estado_cruce='POR_REVISAR' THEN 'NO_LOCALIZADO' ELSE r.estado_cruce END,
                     CAST({DatosRelacionales.CoincidenciasRnd} AS nvarchar(max))
-                EXCEPT SELECT a.folio_rnd,a.nombre_detenido,a.fecha_detencion,a.estado_cruce,a.coincidencias
+                EXCEPT SELECT a.folio_rnd,a.nombre_detenido,a.fecha_detencion,CASE WHEN a.estado_cruce='POR_REVISAR' THEN 'NO_LOCALIZADO' ELSE a.estado_cruce END,a.coincidencias
             )
             """, new { }, "CAMBIO_RND");
         await db.ExecuteAsync("DROP TABLE #OrigenFiscalia;", transaction: tx);
@@ -273,6 +288,6 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
         logger.LogInformation("Confirmación de pendientes RND {Carga}: {Filas} filas, {Localizados} localizados, entidades {Entidades} en {Ms} ms",
             id, originales.Count, localizados, string.Join(",", entidades), reloj.ElapsedMilliseconds);
         if(token is Guid confirmado) cache.Remove(confirmado);
-        return Ok(new { localizados, pendientes = originales.Count - localizados, referenciasConOtraFecha, referenciasLocalizadasConOtraFecha });
+        return Ok(new { localizados, pendientes = originales.Count - localizados, observaciones, enlaces, metodos, referenciasConOtraFecha, referenciasLocalizadasConOtraFecha });
     }
 }

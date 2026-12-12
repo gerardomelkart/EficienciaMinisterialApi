@@ -36,3 +36,11 @@ Consulta la [configuración de entornos](configuracion-entornos.md). El script 0
 Aplicar el script 017 después del 016 antes de publicar API y frontend. Las reaperturas de Primer Respondiente invalidan las respuestas vigentes ligadas a la carga reabierta. Pendientes RND invalida una respuesta vigente únicamente si cambian los datos de la detención o sus coincidencias. Las versiones anteriores se conservan como historial y se excluyen de las respuestas vigentes.
 
 La notificación se muestra en el acceso de Fiscalía que registró la respuesta. Las filas aparecen sin respuestas precargadas y se pueden capturar con la bandera de actualizaciones apagada. La reapertura de Primer Respondiente requiere confirmar la carga corregida antes de que sus filas vuelvan a estar disponibles para Fiscalía.
+
+## Cruce metodológico RND · 11 de diciembre de 2026
+
+La carga inicial y Pendientes RND comparten el cruce por folio, nombre exacto, similitud ortográfica y fonética. Las coincidencias ambiguas quedan por revisar. El reporte distingue el folio informado del localizado y conserva la fecha reportada.
+
+Para desplegar, aplicar primero el script 018 en la base de Eficiencia Ministerial (BD 5763cae), publicar esta versión de la API y después el frontend b2afaf3. DBBridge mantiene su versión actual.
+
+Validación local con datos ficticios en SQL Server 2022: 55 verificaciones de reglas y 15 comprobaciones de integración, incluidas confirmación de pendientes, acuse previo, folios compartidos y vista previa desactualizada. Angular compiló con una advertencia de tamaño. Pendientes para QA: aplicar 018 y contrastar una quincena con los resultados del área en R, revisando diferencias por registro y tiempos con volumen real.

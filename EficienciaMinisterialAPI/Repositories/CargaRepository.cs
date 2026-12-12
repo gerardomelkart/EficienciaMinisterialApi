@@ -45,11 +45,10 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
             datos.Columns.Add("estado_cruce", typeof(string));
             foreach(DataRow fila in datos.Rows)
             {
-                var coincidencias = cruce.Filas.GetValueOrDefault((int)fila["fila"]) ?? [];
                 fila["rnd_tabla"] = cruce.Tabla;
                 fila["rnd_fecha_fuente"] = cruce.FechaFuente;
                 fila["rnd_consultado_utc"] = DateTime.UtcNow;
-                fila["estado_cruce"] = coincidencias.Count == 0 ? "NO_LOCALIZADO" : "LOCALIZADO";
+                fila["estado_cruce"] = cruce.Estado((int)fila["fila"]);
             }
         }
         using var copia = new SqlBulkCopy(db, SqlBulkCopyOptions.CheckConstraints | SqlBulkCopyOptions.FireTriggers, tx)
@@ -222,6 +221,14 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
             {
                 return new(null, Mensaje: "La corporación ya tiene una entrega confirmada para esta quincena. No puede realizar otra carga inicial.");
             }
+            var bloqueoRnd = await db.ExecuteScalarAsync<int>("""
+                DECLARE @r int;
+                EXEC @r=sys.sp_getapplock @Resource=@recurso,@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=15000;
+                SELECT @r;
+                """, new { recurso = $"EM-FISCALIA-{periodo.Inicio:yyyyMMdd}-{periodo.Fin:yyyyMMdd}" }, tx);
+            if(bloqueoRnd < 0) return new(null, Mensaje: "Hay otra confirmación en curso. Intente nuevamente.");
+            if(await DatosRelacionales.ConflictoDeFoliosAsync(db, tx, id, pendientes: false))
+                return new(null, Mensaje: "Un folio se asignó a otra detención después de la vista previa. Vuelva a validar el archivo.");
             var noLocalizados = await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM primer_respondiente.registro WHERE id_carga = @id AND estado_cruce <> 'LOCALIZADO'", new { id }, tx);
             if(noLocalizados > 0 && !aceptaNoLocalizados)
             {
@@ -284,15 +291,8 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
                 INSERT seguridad.bitacora(id_usuario, accion, id_carga) VALUES(@UsuarioId, 'CONFIRMAR_CARGA', @id);
                 IF @aceptaNoLocalizados = 1 INSERT seguridad.bitacora(id_usuario, accion, id_carga) VALUES(@UsuarioId, 'ACEPTAR_NO_LOCALIZADOS_RND', @id);
                 """, new { id, UsuarioId = usuario.Id, aceptaNoLocalizados, periodoId, periodo.Inicio, periodo.Fin }, tx);
+            await db.ExecuteAsync(DatosRelacionales.ActualizarDuplicadosRnd, transaction: tx);
             await db.ExecuteAsync("""
-                UPDATE r SET duplicado = CASE WHEN r.folio_rnd <> '' AND EXISTS(
-                    SELECT 1 FROM primer_respondiente.registro otro
-                    JOIN primer_respondiente.carga oc ON oc.id = otro.id_carga
-                    WHERE oc.estado = 'CONFIRMADA' AND oc.vigente = 1
-                        AND otro.id <> r.id AND otro.folio_rnd = r.folio_rnd
-                ) THEN 1 ELSE 0 END
-                FROM primer_respondiente.registro r JOIN primer_respondiente.carga c ON c.id = r.id_carga
-                WHERE c.estado = 'CONFIRMADA' AND c.vigente = 1;
                 UPDATE primer_respondiente.periodo SET cerrado = 1
                 WHERE id = @periodoId
                     AND EXISTS(SELECT 1 FROM primer_respondiente.periodo_corporacion WHERE id_periodo = @periodoId)

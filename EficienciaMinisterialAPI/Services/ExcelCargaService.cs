@@ -172,7 +172,7 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
             {
                 errores.Add(new(fila, "FOLIO_RND", "Máximo 40 caracteres."));
             }
-            if(Regex.IsMatch(folio, @"/(IA|AI)/"))
+            if(ReglasCruceRnd.EsFaltaAdministrativa(folio))
             {
                 errores.Add(new(fila, "FOLIO_RND", "No se admiten folios de faltas administrativas IA/AI."));
             }
@@ -181,7 +181,7 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
                 || partes.Length != 5
                 || !DateTime.TryParseExact(partes.ElementAtOrDefault(3), "ddMMyyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
             {
-                avisos.Add(new(fila, "FOLIO_RND", "Sin folio válido; requiere búsqueda por nombre en RND.", hoja.Cell(fila, 2).GetString()));
+                avisos.Add(new(fila, "FOLIO_RND", "El folio requiere revisión. Se intentará corregirlo y, si hace falta, buscar por nombre.", hoja.Cell(fila, 2).GetString()));
             }
             if(folio.Length > 0 && !folios.Add(folio))
             {

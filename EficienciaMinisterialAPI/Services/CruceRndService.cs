@@ -2,12 +2,13 @@ using System.Globalization;
 using System.Data;
 using System.Diagnostics;
 using Dapper;
+using EficienciaMinisterialAPI.Data;
 using Microsoft.Data.SqlClient;
 using EficienciaMinisterialAPI.Models;
 
 namespace EficienciaMinisterialAPI.Services;
 
-public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceRndService> logger)
+public sealed class CruceRndService(IConfiguration configuration, SqlConnectionFactory factory, ILogger<CruceRndService> logger)
 {
     public static string? UltimaTabla(IEnumerable<string> tablas, DateTime hoy, bool fa = false)
     {
@@ -19,23 +20,63 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
             && fecha <= hoy.Date).OrderDescending(StringComparer.Ordinal).FirstOrDefault();
     }
 
-    public async Task<ResultadoCruceRnd> CruzarAsync(IReadOnlyList<RegistroCarga> registros)
+    public async Task<ResultadoCruceRnd> CruzarAsync(IReadOnlyList<RegistroCarga> registros, DateTime inicio, DateTime fin, Guid? entrega = null)
     {
-        var normal = await CruzarSerieAsync(registros, false);
-        var pendientes = registros.Where(r => !normal.Filas.ContainsKey(r.Fila)).ToList();
-        if(pendientes.Count == 0) return normal;
-        var administrativas = await CruzarSerieAsync(pendientes, true);
-        return normal with
+        await using var operativa = await factory.AbrirAsync();
+        using var datos = await operativa.QueryMultipleAsync("""
+            SELECT desde_rnd DesdeRnd, inicio_historico InicioHistorico, dias_anticipacion DiasAnticipacion, dias_detencion DiasDetencion,
+                letras_minimas LetrasMinimas, distancia_nombre DistanciaNombre, distancia_fonetica DistanciaFonetica,
+                porcentaje_distancia PorcentajeDistancia, porcentaje_palabras PorcentajePalabras,
+                distancia_palabra DistanciaPalabra, distancia_contenido DistanciaContenido
+            FROM catalogo.criterios_cruce_rnd WHERE id=1;
+            SELECT valor FROM catalogo.sin_dato_rnd;
+            SELECT entidad, capturada, correcta FROM catalogo.correccion_entidad_folio_rnd;
+            SELECT nombre, id FROM catalogo.entidad WHERE permite_captura=1
+            UNION SELECT a.valor,e.id FROM catalogo.entidad_alias a JOIN catalogo.entidad e ON e.id=a.id_entidad WHERE e.permite_captura=1;
+            SELECT DISTINCT m.folio,r.nombre_detenido,r.fecha_detencion,r.entidad
+            FROM primer_respondiente.carga c JOIN primer_respondiente.registro r ON r.id_carga=c.id
+            JOIN primer_respondiente.coincidencia_rnd m ON m.registro=r.id
+            WHERE c.vigente=1 AND c.reabierta=0 AND c.estado='CONFIRMADA' AND r.estado_cruce='LOCALIZADO'
+              AND c.periodo_inicio=@inicio AND c.periodo_fin=@fin AND (c.id=@entrega OR c.institucion<>@corporacion);
+            """, new { inicio, fin, entrega, corporacion = registros.FirstOrDefault()?.Corporacion });
+        var reglas = await datos.ReadSingleAsync<CriteriosCruceRnd>();
+        var sinDato = (await datos.ReadAsync<string>()).Select(ReglasCruceRnd.Nombre).ToHashSet();
+        var correcciones = (await datos.ReadAsync<(byte Entidad, string Capturada, string Correcta)>())
+            .GroupBy(a => a.Entidad).ToDictionary(g => g.Key, g => g.ToDictionary(a => a.Capturada.Trim(), a => a.Correcta.Trim()));
+        var entidades = (await datos.ReadAsync<(string Valor, byte Entidad)>()).ToList();
+        var reservados = (await datos.ReadAsync<(string Folio, string Nombre, DateTime Fecha, byte Entidad)>()).ToList();
+        var solicitudes = new List<SolicitudRnd>(registros.Count);
+        var fueraDePeriodo = new HashSet<int>();
+        foreach(var r in registros)
         {
-            Administrativas = administrativas.Filas,
-            TablaFa = administrativas.Tabla,
-            NombresConOtraFecha = normal.NombresConOtraFecha.Union(administrativas.NombresConOtraFecha).ToHashSet()
-        };
+            var original = ExcelCargaService.Normalizar(r.FolioRnd);
+            if(sinDato.Contains(ReglasCruceRnd.Nombre(original))) original = "";
+            var corregido = ReglasCruceRnd.CorregirFolio(original, r.FechaDetencion, inicio, fin,
+                correcciones.GetValueOrDefault(r.Entidad), out var fuera);
+            if(fuera) fueraDePeriodo.Add(r.Fila);
+            var nombre = ReglasCruceRnd.Nombre(r.NombreDetenido);
+            if(nombre.Count(char.IsAsciiLetter) < reglas.LetrasMinimas || sinDato.Contains(nombre)) nombre = "";
+            solicitudes.Add(new(r, original, corregido, nombre, reglas.DesdeNombre(inicio, r.FechaDetencion)));
+        }
+        var normal = new AsignacionRnd(solicitudes, reglas);
+        foreach(var r in reservados) normal.Reservar(r.Folio, ReglasCruceRnd.Nombre(r.Nombre), r.Fecha, r.Entidad);
+        var resultado = await CruzarSerieAsync(solicitudes, normal, false, reglas, entidades, sinDato);
+        resultado.FoliosFueraDePeriodo.UnionWith(fueraDePeriodo);
+        var pendientes = solicitudes.Where(s => !normal.Localizados.ContainsKey(s.Registro.Fila)
+            && !normal.Revisiones.ContainsKey(s.Registro.Fila)).ToList();
+        if(pendientes.Count == 0) return resultado;
+        var fa = new AsignacionRnd(pendientes, reglas);
+        var faltas = await CruzarSerieAsync(pendientes, fa, true, reglas, entidades, sinDato);
+        foreach(var (fila, motivo) in fa.Revisiones) resultado.Revisiones[fila] = motivo;
+        resultado.NombresConOtraFecha.UnionWith(fa.AvisosFa);
+        return resultado with { TablaFa = faltas.Tabla, Administrativas = faltas.Filas };
     }
 
-    private async Task<ResultadoCruceRnd> CruzarSerieAsync(IReadOnlyList<RegistroCarga> registros, bool fa)
+    private async Task<ResultadoCruceRnd> CruzarSerieAsync(IReadOnlyList<SolicitudRnd> registros, AsignacionRnd asignacion,
+        bool fa, CriteriosCruceRnd reglas, List<(string Valor, byte Entidad)> entidades, IReadOnlySet<string> sinDato)
     {
         var reloj = Stopwatch.StartNew();
+        var desdeRnd = reglas.DesdeRnd;
         logger.LogInformation("Inicio cruce {Serie}: {Filas} filas", fa ? "RND_FA" : "RND", registros.Count);
         var cadena = configuration.GetConnectionString("RndDestino");
         if(string.IsNullOrWhiteSpace(cadena))
@@ -62,7 +103,7 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
         var hoy = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, "America/Mexico_City").Date;
         var tabla = UltimaTabla(tablas, hoy, fa) ?? throw new InvalidOperationException("No existe una carga diaria válida para la serie RND solicitada en el destino.");
         var columnas = (await db.QueryAsync<string>("SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(@objeto)", new { objeto = "dbo." + tabla }, tx)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        string[] requeridas = ["FOLIO_DETENIDO", "ID_DETENIDO", "ID_DETENCION", "ID_PUESTA_DISPOSICION", "NOMBRE_PR", "APELLIDO_PATERNO_PR", "APELLIDO_MATERNO_PR", "NOMBRE_MP", "APELLIDO_PATERNO_MP", "APELLIDO_MATERNO_MP", "FECHA_DETENCION", "ENTIDAD_DETENCION", "NOMBRE_FISCALIA", "NOMBRE_FUERO"];
+        string[] requeridas = ["FOLIO_DETENIDO", "ID_DETENIDO", "ID_DETENCION", "ID_PUESTA_DISPOSICION", "NOMBRE_PR", "APELLIDO_PATERNO_PR", "APELLIDO_MATERNO_PR", "NOMBRE_MP", "APELLIDO_PATERNO_MP", "APELLIDO_MATERNO_MP", "FECHA_DETENCION", "ENTIDAD_DETENCION", "NOMBRE_FISCALIA", "NOMBRE_FUERO", "FECHA_INSERTA"];
         // FA conserva nombres históricos en algunas tablas: DBBridge copia por posición.
         var equivalencias = new Dictionary<string, string>
         {
@@ -114,197 +155,152 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
                 SET NUMERIC_ROUNDABORT OFF;
                 """, transaction: tx);
         }
-        var buscarAvisoPorIndice = nombreIndexado && await db.ExecuteScalarAsync<bool>("""
-            SELECT CAST(CASE WHEN EXISTS (
-                SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(@tabla)
-                    AND name='IX_RND_NombreFechaBusqueda' AND is_disabled=0 AND is_hypothetical=0
-            ) THEN 1 ELSE 0 END AS bit);
-            """, new { tabla = "dbo." + tabla }, tx);
-        var fuenteSql = $"SELECT {string.Join(", ", campos)} FROM [dbo].[{tabla}]";
-        var filtroAdministrativas = fa ? "1 = 1" : "r.FOLIO_DETENIDO NOT LIKE '%/IA/%' AND r.FOLIO_DETENIDO NOT LIKE '%/AI/%'";
-        // #solicitud vive sólo en tempdb para esta conexión; no escribe tablas de RND.
-        await db.ExecuteAsync("CREATE TABLE #solicitud(fila int PRIMARY KEY, folio nvarchar(40), nombre nvarchar(300), fecha date);", transaction: tx);
-        using var solicitudes = new DataTable();
-        solicitudes.Columns.Add("fila", typeof(int));
-        solicitudes.Columns.Add("folio", typeof(string));
-        solicitudes.Columns.Add("nombre", typeof(string));
-        solicitudes.Columns.Add("fecha", typeof(DateTime));
-        foreach(var registro in registros)
-        {
-            solicitudes.Rows.Add(registro.Fila, ExcelCargaService.Normalizar(registro.FolioRnd),
-                ExcelCargaService.Normalizar(registro.NombreDetenido), registro.FechaDetencion.Date);
-        }
-        using(var copia = new SqlBulkCopy(db, SqlBulkCopyOptions.Default, tx))
-        {
-            copia.DestinationTableName = "#solicitud";
-            foreach(DataColumn columna in solicitudes.Columns)
-            {
-                copia.ColumnMappings.Add(columna.ColumnName, columna.ColumnName);
-            }
-            await copia.WriteToServerAsync(solicitudes);
-        }
-        await db.ExecuteAsync("""
-            CREATE INDEX IX_solicitud_folio ON #solicitud(folio);
-            CREATE INDEX IX_solicitud_nombre ON #solicitud(fecha, nombre);
+        var fuente = $"(SELECT {string.Join(", ", campos)} FROM [dbo].[{tabla}])";
+        var folioSql = folioIndexado ? "r.RND_FOLIO_BUSQUEDA" : "TRIM(r.FOLIO_DETENIDO)";
+        var nombrePr = "CONCAT_WS(' ', NULLIF(TRIM(r.NOMBRE_PR), ''), NULLIF(TRIM(r.APELLIDO_PATERNO_PR), ''), NULLIF(TRIM(r.APELLIDO_MATERNO_PR), ''))";
+        var nombreSql = nombreIndexado ? "r.RND_NOMBRE_BUSQUEDA" : nombrePr;
+        var admitido = fa ? "1=1" : "r.FOLIO_DETENIDO NOT LIKE '%/IA/%' AND r.FOLIO_DETENIDO NOT LIKE '%/AI/%'";
+        const string colacion = "Latin1_General_100_CI_AI";
+        await db.ExecuteAsync($"""
+            CREATE TABLE #folios (folio nvarchar(40) COLLATE {colacion} PRIMARY KEY);
+            CREATE TABLE #nombres (nombre nvarchar(300) COLLATE {colacion} NOT NULL);
+            CREATE INDEX IX_nombres ON #nombres(nombre);
+            CREATE TABLE #entidades (valor nvarchar(240) COLLATE {colacion} NOT NULL, entidad tinyint NOT NULL);
+            CREATE TABLE #bloques (entidad tinyint NOT NULL, mes date NOT NULL, desde date NOT NULL, PRIMARY KEY(entidad,mes));
             """, transaction: tx);
-        var nombrePrSql = "TRIM(CONCAT_WS(' ', NULLIF(TRIM(r.NOMBRE_PR), ''), NULLIF(TRIM(r.APELLIDO_PATERNO_PR), ''), NULLIF(TRIM(r.APELLIDO_MATERNO_PR), '')))";
-        nombrePrSql = $"REPLACE(REPLACE(REPLACE({nombrePrSql}, CHAR(9), ' '), CHAR(10), ' '), CHAR(13), ' ')";
-        for(var paso = 0; paso < 9; paso++)
+
+        await CopiarClavesAsync(db, tx, "#folios", "folio", registros.SelectMany(s => new[] { s.Original, s.Corregido }));
+        var encontrados = await db.QueryAsync<string>($"""
+            SELECT DISTINCT k.folio FROM #folios k JOIN {fuente} r ON {folioSql}=k.folio COLLATE {colacion}
+            WHERE r.FECHA_INSERTA>=@desdeRnd AND {admitido} OPTION(RECOMPILE);
+            """, new { desdeRnd }, tx, commandTimeout: 180);
+        asignacion.PorFolio(encontrados.ToHashSet(StringComparer.OrdinalIgnoreCase));
+
+        if(asignacion.Pendientes.Any())
         {
-            nombrePrSql = $"REPLACE({nombrePrSql}, '  ', ' ')";
-        }
-        var folioBusqueda = folioIndexado ? "r.RND_FOLIO_BUSQUEDA" : "TRIM(r.FOLIO_DETENIDO)";
-        var nombreBusqueda = nombreIndexado ? "r.RND_NOMBRE_BUSQUEDA" : nombrePrSql;
-        var unionFolio = folioIndexado ? "INNER JOIN" : "INNER HASH JOIN";
-        var unionNombre = nombreIndexado ? "INNER JOIN" : "INNER HASH JOIN";
-        var fechaExacta = nombreIndexado
-            ? "r.FECHA_DETENCION >= s.fecha AND r.FECHA_DETENCION < DATEADD(day, 1, s.fecha)"
-            : "TRY_CONVERT(date, r.FECHA_DETENCION) = s.fecha";
-        logger.LogInformation("Cruce {Tabla}: claves preparadas en tabla diaria, folio={FolioIndexado}, nombre={NombreIndexado}",
-            tabla, folioIndexado, nombreIndexado);
-        // La fuente procede de metadatos y nombres estrictos. Sólo se crean objetos locales en tempdb.
-        var proyeccion = """
-            SELECT DISTINCT s.fila, CONVERT(nvarchar(40), r.FOLIO_DETENIDO) AS Folio,
-                CONVERT(nvarchar(80), r.ID_DETENIDO) AS IdDetenido,
-                CONVERT(nvarchar(80), r.ID_DETENCION) AS IdDetencion,
-                CONVERT(nvarchar(80), r.ID_PUESTA_DISPOSICION) AS IdPuesta,
-                CONCAT_WS(' ', NULLIF(TRIM(r.NOMBRE_PR), ''), NULLIF(TRIM(r.APELLIDO_PATERNO_PR), ''), NULLIF(TRIM(r.APELLIDO_MATERNO_PR), '')) AS NombrePr,
-                CONCAT_WS(' ', NULLIF(TRIM(r.NOMBRE_MP), ''), NULLIF(TRIM(r.APELLIDO_PATERNO_MP), ''), NULLIF(TRIM(r.APELLIDO_MATERNO_MP), '')) AS NombreMp,
-                TRY_CONVERT(datetime2, r.FECHA_DETENCION) AS FechaDetencion,
-                COALESCE(r.ENTIDAD_DETENCION, '') AS Entidad,
-                COALESCE(r.NOMBRE_FISCALIA, '') AS Fiscalia, COALESCE(r.NOMBRE_FUERO, '') AS Fuero,
-                r.Municipio, r.Autoridad, r.Motivo, r.Tipo, r.Edad,
-                r.FechaNacimiento,
-                r.Sexo, r.Nacionalidad, r.Delito, r.Institucion, r.InstitucionOficial, CAST(@porFolio AS bit) AS PorFolio
-            """;
-        var preparacionMs = reloj.ElapsedMilliseconds;
-        logger.LogInformation("Cruce {Tabla}: preparación {Ms} ms; iniciando búsqueda por folio", tabla, preparacionMs);
-        // El hash join evita recorrer la tabla diaria una vez por cada fila del Excel.
-        List<FilaRnd> candidatos = registros.Any(r => !string.IsNullOrWhiteSpace(r.FolioRnd))
-            ? (await db.QueryAsync<FilaRnd>($"""
-            {proyeccion}
-            INTO #coincidencia
-            FROM ({fuenteSql}) r
-            {unionFolio} #solicitud s ON s.folio <> ''
-                AND {folioBusqueda} = s.folio COLLATE Latin1_General_100_CI_AI
-            WHERE {filtroAdministrativas}
-            OPTION(RECOMPILE);
-            DELETE s FROM #solicitud s WHERE EXISTS(SELECT 1 FROM #coincidencia c WHERE c.fila = s.fila);
-            SELECT * FROM #coincidencia;
-            DROP TABLE #coincidencia;
-            """, new { porFolio = true }, tx, commandTimeout: 180)).ToList() : [];
-        var folioMs = reloj.ElapsedMilliseconds;
-        var pendientes = await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM #solicitud WHERE nombre <> ''", transaction: tx);
-        logger.LogInformation("Cruce {Tabla}: folios {Ms} ms; filas encontradas {Encontradas}; pendientes con nombre {Pendientes}",
-            tabla, folioMs - preparacionMs, candidatos.Select(c => c.Fila).Distinct().Count(), pendientes);
-        if(pendientes > 0)
-        {
-            // Acotar por fechas originales, sin transformar la columna fuente en el filtro de rango.
-            // Las fechas anteriores a la quincena siguen siendo válidas.
-            var rango = await db.QuerySingleAsync<RangoFechas>("""
-                SELECT MIN(fecha) AS Desde, DATEADD(day, 1, MAX(fecha)) AS Hasta
-                FROM #solicitud WHERE nombre <> '';
-                """, transaction: tx);
-            var porNombre = await db.QueryAsync<FilaRnd>($"""
-                {proyeccion}
-                INTO #coincidenciaNombre
-                FROM ({fuenteSql}) r
-                {unionNombre} #solicitud s ON s.nombre <> ''
-                    AND {fechaExacta}
-                    AND {nombreBusqueda} = s.nombre COLLATE Latin1_General_100_CI_AI
-                WHERE {filtroAdministrativas}
-                    AND r.FECHA_DETENCION >= @Desde AND r.FECHA_DETENCION < @Hasta
+            await CopiarClavesAsync(db, tx, "#nombres", "nombre", asignacion.Pendientes.Select(s => s.Nombre));
+            var desde = asignacion.Pendientes.Min(s => s.DesdeNombre);
+            // La rama de símbolos permite aplicar la misma limpieza C# a nombres históricamente capturados con puntuación.
+            var exactos = await db.QueryAsync<CandidatoRnd>($"""
+                SELECT DISTINCT {folioSql} Folio, {nombrePr} Nombre, CONVERT(date,r.FECHA_DETENCION) Fecha,
+                    CAST(0 AS tinyint) Entidad, CONVERT(date,r.FECHA_INSERTA) Insercion
+                FROM {fuente} r JOIN #nombres n ON {nombreSql}=n.nombre COLLATE {colacion}
+                WHERE r.FECHA_INSERTA>=@desde AND LEN({folioSql}) BETWEEN 1 AND 40 AND {admitido}
+                UNION
+                SELECT {folioSql}, {nombrePr}, CONVERT(date,r.FECHA_DETENCION), CAST(0 AS tinyint), CONVERT(date,r.FECHA_INSERTA)
+                FROM {fuente} r WHERE r.FECHA_INSERTA>=@desde AND LEN({folioSql}) BETWEEN 1 AND 40 AND {admitido}
+                    AND ({nombreSql} COLLATE {colacion} LIKE N'%[^A-Z0-9 ]%' OR {nombreSql} LIKE N'%  %' OR {nombreSql} IS NULL)
                 OPTION(RECOMPILE);
-                DELETE s FROM #solicitud s WHERE EXISTS(SELECT 1 FROM #coincidenciaNombre c WHERE c.fila = s.fila);
-                SELECT * FROM #coincidenciaNombre;
-                DROP TABLE #coincidenciaNombre;
-                """, new { porFolio = false, rango.Desde, rango.Hasta }, tx, commandTimeout: 180);
-            candidatos.AddRange(porNombre);
+                """, new { desde }, tx, commandTimeout: 180);
+            asignacion.PorNombreExacto(exactos.Select(c => c with { Nombre = ReglasCruceRnd.Nombre(c.Nombre) }), fa);
         }
-        HashSet<int> nombresConOtraFecha = [];
-        if(pendientes > candidatos.Where(c => !c.PorFolio).Select(c => c.Fila).Distinct().Count())
+        if(!fa && asignacion.Pendientes.Any())
         {
-            var relojAvisos = Stopwatch.StartNew();
-            if(!fa)
+            using var alias = new DataTable();
+            alias.Columns.Add("valor", typeof(string));
+            alias.Columns.Add("entidad", typeof(byte));
+            foreach(var (valor, entidad) in entidades) alias.Rows.Add(valor, entidad);
+            await DatosRelacionales.CopiarAsync(db, tx, alias, "#entidades");
+            using var bloques = new DataTable();
+            bloques.Columns.Add("entidad", typeof(byte));
+            bloques.Columns.Add("mes", typeof(DateTime));
+            bloques.Columns.Add("desde", typeof(DateTime));
+            foreach(var grupo in asignacion.Pendientes.GroupBy(s =>
+                (s.Registro.Entidad, Mes: new DateTime(s.Registro.FechaDetencion.Year, s.Registro.FechaDetencion.Month, 1))))
+                bloques.Rows.Add(grupo.Key.Entidad, grupo.Key.Mes, grupo.Min(s => s.DesdeNombre));
+            await DatosRelacionales.CopiarAsync(db, tx, bloques, "#bloques");
+            var candidatos = await db.QueryAsync<CandidatoRnd>($"""
+                SELECT DISTINCT {folioSql} Folio,{nombrePr} Nombre,CONVERT(date,r.FECHA_DETENCION) Fecha,e.entidad Entidad,CONVERT(date,r.FECHA_INSERTA) Insercion
+                FROM {fuente} r JOIN #entidades e ON e.valor=r.ENTIDAD_DETENCION COLLATE {colacion}
+                JOIN #bloques b ON b.entidad=e.entidad AND r.FECHA_DETENCION>=b.mes AND CONVERT(date,r.FECHA_DETENCION)<=EOMONTH(b.mes)
+                WHERE r.FECHA_INSERTA>=b.desde AND LEN({folioSql}) BETWEEN 1 AND 40 AND {admitido} OPTION(RECOMPILE);
+                """, transaction: tx, commandTimeout: 180);
+            asignacion.PorSimilitud(candidatos.Select(c => c with { Nombre = ReglasCruceRnd.Nombre(c.Nombre) })
+                .Where(c => c.Nombre.Count(char.IsAsciiLetter) >= reglas.LetrasMinimas && !sinDato.Contains(c.Nombre)).Distinct());
+        }
+
+        var filas = new Dictionary<int,List<CoincidenciaRnd>>();
+        if(asignacion.Localizados.Count > 0)
+        {
+            await db.ExecuteAsync("TRUNCATE TABLE #folios", transaction: tx);
+            await CopiarClavesAsync(db, tx, "#folios", "folio", asignacion.Localizados.Values.Select(v => v.Folio));
+            var detalles = await db.QueryAsync<FilaRnd>($"""
+                SELECT k.folio Folio, CONVERT(nvarchar(80),r.ID_DETENIDO) IdDetenido, CONVERT(nvarchar(80),r.ID_DETENCION) IdDetencion,
+                    CONVERT(nvarchar(80),r.ID_PUESTA_DISPOSICION) IdPuesta, {nombrePr} NombrePr,
+                    CONCAT_WS(' ', NULLIF(TRIM(r.NOMBRE_MP),''),NULLIF(TRIM(r.APELLIDO_PATERNO_MP),''),NULLIF(TRIM(r.APELLIDO_MATERNO_MP),'')) NombreMp,
+                    TRY_CONVERT(datetime2,r.FECHA_DETENCION) FechaDetencion,r.ENTIDAD_DETENCION Entidad,r.NOMBRE_FISCALIA Fiscalia,
+                    r.NOMBRE_FUERO Fuero,r.Municipio,r.Autoridad,r.Motivo,r.Tipo,r.Edad,r.FechaNacimiento,r.Sexo,
+                    r.Nacionalidad,r.Delito,r.Institucion,r.InstitucionOficial
+                FROM #folios k JOIN {fuente} r ON {folioSql}=k.folio COLLATE {colacion} WHERE r.FECHA_INSERTA>=@desdeRnd AND {admitido} OPTION(RECOMPILE);
+                """, new { desdeRnd }, tx, commandTimeout: 180);
+            var porFolio = detalles.GroupBy(r => (r.Folio, r.IdDetenido, r.IdDetencion))
+                .Select(Agrupar).ToLookup(c => c.Folio, StringComparer.OrdinalIgnoreCase);
+            foreach(var s in registros)
             {
-                var nombres = await db.QueryAsync<FilaRnd>($"""
-                    {proyeccion}
-                    FROM ({fuenteSql}) r
-                    {unionNombre} #solicitud s ON s.nombre <> ''
-                        AND {nombreBusqueda} = s.nombre COLLATE Latin1_General_100_CI_AI
-                    WHERE {filtroAdministrativas}
-                    OPTION(RECOMPILE);
-                    """, new { porFolio = false }, tx, commandTimeout: 180);
-                candidatos.AddRange(nombres);
-                nombresConOtraFecha = nombres.Select(n => n.Fila).ToHashSet();
-            }
-            else
-            {
-                // Una advertencia solo necesita la primera coincidencia. La tabla diaria
-                // indexada se consulta directamente para evitar un join masivo y DISTINCT.
-                var sqlAvisos = buscarAvisoPorIndice ? $"""
-                    SELECT s.fila FROM #solicitud s
-                    WHERE s.nombre <> '' AND EXISTS (
-                        SELECT 1
-                        FROM [dbo].[{tabla}] r WITH (FORCESEEK (IX_RND_NombreFechaBusqueda (RND_NOMBRE_BUSQUEDA)))
-                        WHERE r.RND_NOMBRE_BUSQUEDA = s.nombre COLLATE Latin1_General_100_CI_AI
-                            AND {filtroAdministrativas}
-                            AND TRY_CONVERT(date, r.FECHA_DETENCION) <> s.fecha
-                    )
-                    OPTION(RECOMPILE);
-                    """ : $"""
-                    SELECT DISTINCT s.fila
-                    FROM ({fuenteSql}) r
-                    INNER HASH JOIN #solicitud s ON s.nombre <> ''
-                        AND {nombreBusqueda} = s.nombre COLLATE Latin1_General_100_CI_AI
-                    WHERE {filtroAdministrativas}
-                        AND TRY_CONVERT(date, r.FECHA_DETENCION) <> s.fecha
-                    OPTION(RECOMPILE);
-                    """;
-                var soloNombre = await db.QueryAsync<int>(sqlAvisos, transaction: tx, commandTimeout: 180);
-                logger.LogInformation("Cruce {Tabla}: avisos por nombre {Ms} ms; búsqueda indexada={Indexada}",
-                    tabla, relojAvisos.ElapsedMilliseconds, buscarAvisoPorIndice);
-                nombresConOtraFecha = soloNombre.ToHashSet();
+                var fila = s.Registro.Fila;
+                if(!asignacion.Localizados.TryGetValue(fila, out var enlace)) continue;
+                var personas = porFolio[enlace.Folio].ToList();
+                if(personas.Count > 1)
+                {
+                    personas = personas.Where(c => s.Nombre.Length > 0 && ReglasCruceRnd.Nombre(c.NombrePr) == s.Nombre).ToList();
+                    if(personas.Count > 1)
+                        personas = personas.Where(c => c.FechaDetencion?.Date == s.Registro.FechaDetencion.Date).ToList();
+                }
+                if(personas.Count != 1)
+                {
+                    asignacion.Revisiones[fila] = "Por revisar. El folio no identifica una única detención en RND. Verifica el nombre y la fecha.";
+                    continue;
+                }
+                filas.Add(fila, [personas[0] with { Metodo = enlace.Metodo }]);
             }
         }
-        logger.LogInformation("Cruce {Tabla}: nombres {Ms} ms; total {TotalMs} ms", tabla, reloj.ElapsedMilliseconds - folioMs, reloj.ElapsedMilliseconds);
-        await db.ExecuteAsync("DROP TABLE #solicitud;", transaction: tx);
-        var filas = candidatos.GroupBy(c => c.Fila).ToDictionary(g => g.Key,
-            g => g.GroupBy(c => new CoincidenciaRnd(c.Folio, c.IdDetenido, c.IdDetencion, c.IdPuesta,
-                c.NombrePr, c.NombreMp, c.FechaDetencion, c.Entidad, c.Fiscalia, c.Fuero,
-                c.PorFolio ? "Folio" : "Nombre PR", c.Municipio, c.Autoridad, c.Motivo, c.Tipo))
-                .Select(grupo =>
-                {
-                    var detalle = grupo.First();
-                    var delitos = grupo.Select(c => c.Delito?.Trim()).OfType<string>()
-                        .Where(v => v.Length > 0).Distinct().Order(StringComparer.Ordinal).ToArray();
-                    var instituciones = grupo.SelectMany(c => new[] { c.Institucion, c.InstitucionOficial })
-                        .OfType<string>().Where(v => !string.IsNullOrWhiteSpace(v))
-                        .Distinct().Order(StringComparer.Ordinal).ToArray();
-                    return grupo.Key with
-                    {
-                        Edad = detalle.Edad, FechaNacimiento = detalle.FechaNacimiento, Sexo = detalle.Sexo,
-                        Nacionalidad = detalle.Nacionalidad, Delito = delitos.Length == 0 ? null : string.Join("; ", delitos),
-                        Instituciones = instituciones
-                    };
-                }).ToList());
         await tx.CommitAsync();
-        logger.LogInformation("Cruce RND con {Tabla}: filas {Filas}; por folio {PorFolio}; por nombre PR {PorNombre}; sin coincidencia {SinCoincidencia}",
-            tabla, registros.Count, filas.Count(f => f.Value.Any(c => c.Metodo == "Folio")),
-            filas.Count(f => f.Value.Any(c => c.Metodo == "Nombre PR")), registros.Count - filas.Count);
-        return new ResultadoCruceRnd(tabla, DateTime.ParseExact(tabla.Substring(12, 8), "yyyyMMdd", CultureInfo.InvariantCulture), filas)
-        { NombresConOtraFecha = nombresConOtraFecha };
+        logger.LogInformation("Cruce {Tabla}: {Filas} filas, {Localizadas} localizadas, {Revisar} por revisar en {Ms} ms",
+            tabla, registros.Count, filas.Count, asignacion.Revisiones.Count, reloj.ElapsedMilliseconds);
+        return new ResultadoCruceRnd(tabla, DateTime.ParseExact(tabla.Substring(12,8), "yyyyMMdd", CultureInfo.InvariantCulture), filas)
+        {
+            Revisiones = asignacion.Revisiones,
+            NombresConOtraFecha = asignacion.Localizados.Where(e => e.Value.OtraFecha && filas.ContainsKey(e.Key)).Select(e => e.Key).ToHashSet()
+        };
     }
 
+    private static async Task CopiarClavesAsync(SqlConnection db, SqlTransaction tx, string tabla, string columna, IEnumerable<string> claves)
+    {
+        using var datos = new DataTable();
+        datos.Columns.Add(columna, typeof(string));
+        foreach(var clave in claves.Where(c => c.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase))
+            datos.Rows.Add(clave);
+        await DatosRelacionales.CopiarAsync(db, tx, datos, tabla);
+    }
+
+    private static CoincidenciaRnd Agrupar(IEnumerable<FilaRnd> grupo)
+    {
+        var r = grupo.OrderByDescending(f => !string.IsNullOrWhiteSpace(f.Delito))
+            .ThenByDescending(f => !string.IsNullOrWhiteSpace(f.IdPuesta))
+            .ThenBy(f => f.IdDetencion, StringComparer.Ordinal).ThenBy(f => f.IdDetenido, StringComparer.Ordinal)
+            .ThenBy(f => f.IdPuesta, StringComparer.Ordinal).ThenBy(f => f.NombrePr, StringComparer.Ordinal).First();
+        var delitos = grupo.Select(f => f.Delito?.Trim()).OfType<string>().Where(d => d.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return new(r.Folio,r.IdDetenido,r.IdDetencion,r.IdPuesta,r.NombrePr,r.NombreMp,r.FechaDetencion,
+            r.Entidad,r.Fiscalia,r.Fuero, Municipio:r.Municipio, Autoridad:r.Autoridad, Motivo:r.Motivo, Tipo:r.Tipo)
+        {
+            Edad = r.Edad, FechaNacimiento = r.FechaNacimiento, Sexo = r.Sexo, Nacionalidad = r.Nacionalidad,
+            Delito = delitos.Count == 1 ? delitos[0] : null,
+            Instituciones = grupo.SelectMany(f => new[] {f.Institucion, f.InstitucionOficial}).OfType<string>()
+                .Select(s => s.Trim()).Where(s => s.Length > 0).Distinct().Order(StringComparer.Ordinal).ToArray()
+        };
+    }
     public static IncidenciaValidacion Detallar(RegistroCarga registro, ResultadoCruceRnd resultado)
     {
+        if(resultado.Revisiones.TryGetValue(registro.Fila, out var motivo))
+            return new IncidenciaValidacion("Cruce", registro.Fila, "RND", "Por revisar", registro.FolioRnd, motivo);
         var normal = resultado.Filas.GetValueOrDefault(registro.Fila) ?? [];
         var fa = resultado.Administrativas.GetValueOrDefault(registro.Fila) ?? [];
         var coincidencias = normal.Count > 0 ? normal : fa;
         var estado = normal.Count > 0 ? "Localizado en RND normal" : fa.Count > 0 ? "Localizado en FA (no admisible)" : "No localizado";
         var fuente = normal.Count > 0 ? resultado.Tabla : resultado.TablaFa;
         var detalle = coincidencias.Count == 0
-            ? $"Sin coincidencia admisible por folio o nombre PR. Normal: {resultado.Tabla}. FA: {resultado.TablaFa ?? "no consultada"}."
+            ? $"Sin coincidencia admisible después del cruce de folio y nombre. Normal: {resultado.Tabla}. FA: {resultado.TablaFa ?? "no consultada"}."
             : $"Fuente: {fuente}. Coincidencias: {coincidencias.Count}.\n" + string.Join("\n", coincidencias.Select(c =>
                 $"Método: {c.Metodo}. Folio encontrado: {c.Folio}. Nombre PR: {c.NombrePr}. Nombre MP: {c.NombreMp}. " +
                 $"Fecha: {c.FechaDetencion:dd/MM/yyyy}. Entidad: {c.Entidad}. Fiscalía: {c.Fiscalia}. " +
@@ -319,15 +315,8 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
             $"Folio: {registro.FolioRnd}; nombre: {registro.NombreDetenido}; fecha: {registro.FechaDetencion:dd/MM/yyyy}", detalle);
     }
 
-    private sealed class RangoFechas
-    {
-        public DateTime Desde { get; set; }
-        public DateTime Hasta { get; set; }
-    }
-
     private sealed class FilaRnd
     {
-        public int Fila { get; set; }
         public string? Municipio { get; set; }
         public string? Autoridad { get; set; }
         public string? Motivo { get; set; }
@@ -339,7 +328,6 @@ public sealed class CruceRndService(IConfiguration configuration, ILogger<CruceR
         public string? Delito { get; set; }
         public string? Institucion { get; set; }
         public string? InstitucionOficial { get; set; }
-        public bool PorFolio { get; set; }
         public string Folio { get; set; } = "";
         public string IdDetenido { get; set; } = "";
         public string IdDetencion { get; set; } = "";

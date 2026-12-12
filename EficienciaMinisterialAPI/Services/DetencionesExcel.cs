@@ -47,9 +47,13 @@ public static class DetencionesExcel
             {
                 var c = grupo?.First();
                 var porNombre = c?.Metodo.StartsWith("Nombre", StringComparison.OrdinalIgnoreCase) == true;
-                var categoria = c == null ? "No localizado por folio" : porNombre ? "Localizado por nombre"
+                var categoria = c == null ? (r.Estado == "POR_REVISAR" ? "Por revisar" : "No localizado")
+                    : c.Metodo == ReglasCruceRnd.FolioCorregido ? "Localizado por folio corregido"
+                    : porNombre ? "Localizado por " + (c.Metodo.StartsWith("Nombre PR", StringComparison.OrdinalIgnoreCase) ? "nombre" : c.Metodo.ToLowerInvariant())
                     : ExcelCargaService.Normalizar(r.FolioOriginal) != ExcelCargaService.Normalizar(r.FolioActual)
                         ? "Localizado por folio corregido" : "Localizado por folio";
+                ReglasCruceRnd.CorregirFolio(r.FolioActual, r.Fecha, r.Inicio, r.Fin, null, out var fueraDePeriodo);
+                if(fueraDePeriodo) categoria += " (fecha del folio fuera de rango)";
                 var marcas = new int[9];
                 if(grupo != null)
                 {

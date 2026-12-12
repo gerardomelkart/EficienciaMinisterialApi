@@ -57,8 +57,8 @@ public sealed class InformePrimerRespondienteRepository(SqlConnectionFactory fac
         COUNT(DISTINCT FolioEntrega) AS Entregas, COUNT(*) AS Registros,
         COUNT(DISTINCT NULLIF(FolioRnd, '')) AS Folios,
         COALESCE(SUM(CASE WHEN EstadoCruce = 'LOCALIZADO' THEN 1 ELSE 0 END), 0) AS Localizados,
-        COALESCE(SUM(CASE WHEN EstadoCruce = 'NO_LOCALIZADO' THEN 1 ELSE 0 END), 0) AS NoLocalizados,
-        COALESCE(SUM(CASE WHEN EstadoCruce NOT IN ('LOCALIZADO', 'NO_LOCALIZADO') THEN 1 ELSE 0 END), 0) AS Pendientes,
+        COALESCE(SUM(CASE WHEN EstadoCruce IN ('NO_LOCALIZADO','POR_REVISAR') THEN 1 ELSE 0 END), 0) AS NoLocalizados,
+        COALESCE(SUM(CASE WHEN EstadoCruce NOT IN ('LOCALIZADO', 'NO_LOCALIZADO','POR_REVISAR') THEN 1 ELSE 0 END), 0) AS Pendientes,
         COALESCE(SUM(CASE WHEN Duplicado = 1 THEN 1 ELSE 0 END), 0) AS Duplicados
         """;
 
@@ -68,7 +68,7 @@ public sealed class InformePrimerRespondienteRepository(SqlConnectionFactory fac
         await using var db = await factory.AbrirAsync();
         // Materializar sólo en tempdb da una misma base a resumen, conteos y página.
         using var datos = await db.QueryMultipleAsync($"""
-            SELECT c.periodo_inicio AS PeriodoInicio, c.periodo_fin AS PeriodoFin, c.folio AS FolioEntrega,
+            SELECT r.id IdRegistro, c.periodo_inicio AS PeriodoInicio, c.periodo_fin AS PeriodoFin, c.folio AS FolioEntrega,
                 i.nombre AS Corporacion, r.folio_rnd AS FolioRnd, r.fecha_detencion AS FechaDetencion,
                 r.nombre_detenido AS NombreDetenido, e.nombre AS Entidad, r.autoridad_puesta AS AutoridadPuesta,
                 COALESCE(f.nombre, r.tipo_fuero, '') AS Fuero, r.estado_cruce AS EstadoCruce,
@@ -87,10 +87,21 @@ public sealed class InformePrimerRespondienteRepository(SqlConnectionFactory fac
                 AND (@Inicio IS NULL OR (c.periodo_inicio = @Inicio AND c.periodo_fin = @Fin))
                 AND (@Corporacion IS NULL OR c.institucion = @Corporacion)
                 AND (@Entidad IS NULL OR r.entidad = @Entidad);
-            SELECT {Agregados} FROM #informe;
-            SELECT PeriodoInicio, PeriodoFin, Corporacion, {Agregados}
-            FROM #informe GROUP BY PeriodoInicio, PeriodoFin, Corporacion ORDER BY {filtros.OrdenResumen} {(filtros.DescendenteResumen ? "DESC" : "ASC")}{(filtros.OrdenResumen == "PeriodoInicio" ? ", Corporacion" : filtros.OrdenResumen == "Corporacion" ? ", PeriodoInicio" : ", PeriodoInicio, Corporacion")};
-            SELECT * FROM #informe ORDER BY {filtros.Orden} {(filtros.Descendente ? "DESC" : "ASC")}, OrdenCarga, OrdenFila
+            SELECT DISTINCT i.IdRegistro,i.PeriodoInicio,i.PeriodoFin,i.Corporacion,m.folio,m.metodo
+            INTO #localizados FROM #informe i JOIN primer_respondiente.coincidencia_rnd m ON m.registro=i.IdRegistro
+            WHERE i.EstadoCruce='LOCALIZADO' AND m.folio<>'';
+            CREATE INDEX IX_localizados_registro ON #localizados(IdRegistro);
+            SELECT {Agregados},(SELECT COUNT(DISTINCT folio) FROM #localizados) AS FoliosLocalizados FROM #informe;
+            SELECT PeriodoInicio, PeriodoFin, Corporacion, {Agregados},
+                (SELECT COUNT(DISTINCT l.folio) FROM #localizados l WHERE l.PeriodoInicio=i.PeriodoInicio
+                    AND l.PeriodoFin=i.PeriodoFin AND l.Corporacion=i.Corporacion) AS FoliosLocalizados
+            FROM #informe i GROUP BY PeriodoInicio, PeriodoFin, Corporacion ORDER BY {filtros.OrdenResumen} {(filtros.DescendenteResumen ? "DESC" : "ASC")}{(filtros.OrdenResumen == "PeriodoInicio" ? ", Corporacion" : filtros.OrdenResumen == "Corporacion" ? ", PeriodoInicio" : ", PeriodoInicio, Corporacion")};
+            SELECT i.*,
+                (SELECT STRING_AGG(CONVERT(nvarchar(max),f.folio),N', ') WITHIN GROUP(ORDER BY f.folio)
+                 FROM (SELECT DISTINCT l.folio FROM #localizados l WHERE l.IdRegistro=i.IdRegistro) f) FolioLocalizado,
+                (SELECT STRING_AGG(CONVERT(nvarchar(max),m.metodo),N', ') WITHIN GROUP(ORDER BY m.metodo)
+                 FROM (SELECT DISTINCT l.metodo FROM #localizados l WHERE l.IdRegistro=i.IdRegistro) m) MetodoRnd
+            FROM #informe i ORDER BY {filtros.Orden} {(filtros.Descendente ? "DESC" : "ASC")}, OrdenCarga, OrdenFila
                 OFFSET {(exportar ? "0" : "@Offset")} ROWS FETCH NEXT {(exportar ? "1048575" : "@Tamano")} ROWS ONLY;
             DROP TABLE #informe;
             INSERT seguridad.bitacora(id_usuario, accion) VALUES(@UsuarioId, '{(exportar ? "DESCARGAR_REPORTE_PR" : "CONSULTAR_REPORTE_PR")}');

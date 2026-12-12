@@ -1,3 +1,4 @@
+using EficienciaMinisterialAPI.Services;
 using System.Data;
 using Dapper;
 using EficienciaMinisterialAPI.Models;
@@ -16,6 +17,43 @@ internal static class DatosRelacionales
                 WHERE i.registro=m.registro AND i.coincidencia=m.orden), N'[]')) AS Instituciones
          FROM primer_respondiente.coincidencia_rnd m WHERE m.registro=r.id
          ORDER BY m.orden FOR JSON PATH)
+        """;
+
+    // Una entrega puede haberse confirmado entre la vista previa y esta transacción.
+    // El folio explícito permite que dos corporaciones reporten la misma detención.
+    internal static async Task<bool> ConflictoDeFoliosAsync(SqlConnection db, SqlTransaction tx, Guid id, bool pendientes)
+    {
+        var lote = pendientes ? "JOIN #CambiosRnd x ON x.id=r.id" : "";
+        var pares = await db.QueryAsync<(long Registro, string Folio, string Nombre, DateTime Fecha, byte Entidad,
+            string OtroNombre, DateTime OtraFecha, byte OtraEntidad)>($"""
+            SELECT DISTINCT r.id, m.folio, r.nombre_detenido, r.fecha_detencion, r.entidad,
+                            otro.nombre_detenido, otro.fecha_detencion, otro.entidad
+            FROM primer_respondiente.registro r {lote}
+            JOIN primer_respondiente.carga propia ON propia.id=r.id_carga
+            JOIN primer_respondiente.coincidencia_rnd m ON m.registro=r.id
+            JOIN primer_respondiente.coincidencia_rnd n ON n.folio=m.folio AND n.registro<>r.id
+            JOIN primer_respondiente.registro otro ON otro.id=n.registro AND otro.estado_cruce='LOCALIZADO'
+            JOIN primer_respondiente.carga previa ON previa.id=otro.id_carga
+            WHERE propia.id=@id AND previa.estado='CONFIRMADA' AND previa.vigente=1 AND previa.reabierta=0
+              AND (previa.institucion<>propia.institucion OR (@pendientes=1 AND previa.id=propia.id))
+              AND previa.periodo_inicio=propia.periodo_inicio AND previa.periodo_fin=propia.periodo_fin
+              AND m.metodo IN (@exacto,@aproximado,@fonetico);
+            """, new { id, pendientes, exacto=ReglasCruceRnd.Exacto, aproximado=ReglasCruceRnd.Aproximado, fonetico=ReglasCruceRnd.Fonetico }, tx);
+        return pares.GroupBy(p => (p.Registro,p.Folio)).Any(g => !g.Any(p =>
+            p.Fecha==p.OtraFecha && p.Entidad==p.OtraEntidad && ReglasCruceRnd.Nombre(p.Nombre)==ReglasCruceRnd.Nombre(p.OtroNombre)));
+    }
+
+    internal const string ActualizarDuplicadosRnd = """
+        ;WITH folios AS (
+            SELECT DISTINCT r.id, COALESCE(NULLIF(m.folio,''),NULLIF(r.folio_rnd,'')) AS folio
+            FROM primer_respondiente.registro r JOIN primer_respondiente.carga c ON c.id=r.id_carga
+            LEFT JOIN primer_respondiente.coincidencia_rnd m ON m.registro=r.id AND r.estado_cruce='LOCALIZADO'
+            WHERE c.estado='CONFIRMADA' AND c.vigente=1
+        ), repeticiones AS (
+            SELECT id, CASE WHEN folio IS NOT NULL AND COUNT(*) OVER(PARTITION BY folio)>1 THEN 1 ELSE 0 END repetido FROM folios
+        ), marcas AS (SELECT id,MAX(repetido) repetido FROM repeticiones GROUP BY id)
+        UPDATE r SET duplicado=m.repetido FROM primer_respondiente.registro r JOIN marcas m ON r.id=m.id
+        WHERE r.duplicado<>m.repetido;
         """;
 
     internal const string EntidadesEntregaFiscalia = """

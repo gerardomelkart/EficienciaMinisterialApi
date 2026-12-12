@@ -134,6 +134,100 @@ Probar("Primer login obligatorio excepto cuentas con acceso de superusuario", ()
     cuenta.CambioPasswordPendiente = false;
     Ver(!cuenta.DebeCambiarPassword, "No debe repetir el cambio después de completarlo");
 });
+var reglasRnd = new CriteriosCruceRnd
+{
+    DiasDetencion = 25, DistanciaNombre = 2, DistanciaFonetica = 5, PorcentajeDistancia = 25,
+    PorcentajePalabras = 75, DistanciaPalabra = 1, DistanciaContenido = 10
+};
+var diaRnd = new DateTime(2026, 11, 2);
+SolicitudRnd Solicitud(int fila, string nombre, DateTime? dia = null, byte entidad = 9, string original = "", string corregido = "") =>
+    new(new(fila, "PRUEBA", original, dia ?? diaRnd, "", nombre, entidad, ""), original, corregido, ReglasCruceRnd.Nombre(nombre));
+Probar("RND limpia y corrige sólo componentes corroborados de una copia del folio", () =>
+{
+    var inicio = new DateTime(2026,11,1);
+    var fin = inicio.AddDays(14);
+    var alias = new Dictionary<string,string> { ["VS"] = "VZ" };
+    Ver(ReglasCruceRnd.CorregirFolio(" //VS/FF/7/02/11/2036/009//", diaRnd, inicio, fin, alias, out var fuera)
+        == "VZ/FF/007/02112026/0009" && fuera, "Falló la reconstrucción o la advertencia del dato original.");
+    Ver(ReglasCruceRnd.CorregirFolio("BC/FC/7/02102026/9", diaRnd,inicio,fin,null,out fuera)
+        == "BC/FC/007/02102026/0009" && fuera, "Cambió el mes de una detención anterior válida.");
+    Ver(ReglasCruceRnd.CorregirFolio("BC/FC/1234/02112026/5",diaRnd,inicio,fin,null,out _) == "", "Truncó un dígito significativo.");
+    Ver(ReglasCruceRnd.EsFaltaAdministrativa("vz / I A /7/02112026/9"), "Se dejó pasar una falta administrativa formateada.");
+});
+Probar("RND da prioridad al folio original y después al corregido", () =>
+{
+    var s = new AsignacionRnd([Solicitud(1,"Persona de prueba",original:"A",corregido:"B"),Solicitud(2,"Otra persona",original:"C",corregido:"D")],reglasRnd);
+    s.PorFolio(new HashSet<string> {"A","B","D"});
+    s.PorNombreExacto([new("X","PERSONA DE PRUEBA",diaRnd,9)],false);
+    Ver(s.Localizados[1] == new EnlaceRnd("A",ReglasCruceRnd.Folio,false) && s.Localizados[2].Metodo == ReglasCruceRnd.FolioCorregido, "Orden de folios incorrecto.");
+});
+Probar("RND permite nombre exacto con fecha distinta, fuera del bloque, y repeticiones por policía", () =>
+{
+    var s = new AsignacionRnd([Solicitud(1,"  Jésica  de-Luna ")],reglasRnd);
+    var c = new CandidatoRnd("A","JESICA DELUNA",diaRnd.AddMonths(1),23);
+    s.PorNombreExacto([c,c],false);
+    Ver(s.Localizados[1] == new EnlaceRnd("A",ReglasCruceRnd.Exacto,true), "Duplicado por policía o diferencia de fecha anuló el nombre exacto.");
+});
+Probar("RND homónimos empatados quedan por revisar y no descienden a fonética", () =>
+{
+    var s = new AsignacionRnd([Solicitud(1,"Nombre de prueba")],reglasRnd);
+    s.PorNombreExacto([new("A","NOMBRE DE PRUEBA",diaRnd.AddDays(-1),9),new("B","NOMBRE DE PRUEBA",diaRnd.AddDays(1),9)],false);
+    s.PorSimilitud([new("C","NOMBRE DE PRUEVA",diaRnd,9)]);
+    Ver(s.Revisiones.ContainsKey(1) && !s.Localizados.ContainsKey(1), "Eligió un folio ambiguo.");
+});
+Probar("RND resuelve aproximación, fonética española y palabras contenidas", () =>
+{
+    var s = new AsignacionRnd([Solicitud(1,"Persona Garcia"),Solicitud(2,"Yesica Vázquez"),Solicitud(3,"Juan Perez Lopez")],reglasRnd);
+    s.PorSimilitud([new("A","PERSONA GRACIA",diaRnd,9),new("B","JESSICA VASQUEZ",diaRnd,9),new("C","JUAN CARLOS PEREZ LOPEZ",diaRnd,9)]);
+    Ver(ReglasCruceRnd.Distancia("GARCIA","GRACIA",2)==1, "La transposición no contó como un cambio.");
+    Ver(s.Localizados[1].Metodo == ReglasCruceRnd.Aproximado && s.Localizados[2].Metodo == ReglasCruceRnd.Fonetico
+        && s.Localizados[3].Folio == "C" && s.Localizados[3].Metodo == ReglasCruceRnd.Fonetico, "No distinguió los tres casos.");
+});
+Probar("RND limita similitud a entidad, mes, año y 25 días inclusivos", () =>
+{
+    var s = new AsignacionRnd([Solicitud(1,"Persona Garcia")],reglasRnd);
+    var c = new CandidatoRnd("A","PERSONA GRACIA",diaRnd.AddDays(26),9);
+    s.PorSimilitud([c,c with {Fecha=diaRnd.AddMonths(-1)},c with {Fecha=diaRnd.AddYears(-1)},c with {Fecha=diaRnd,Entidad=1}]);
+    Ver(s.Localizados.Count == 0, "Aceptó un candidato fuera de los límites.");
+    s.PorSimilitud([c with {Fecha=diaRnd.AddDays(25)}]);
+    Ver(s.Localizados[1].Folio == "A", "Excluyó el día 25.");
+});
+Probar("RND resuelve filas independientemente del orden y respeta los folios ya asignados", () =>
+{
+    var a = Solicitud(1,"Persona Garcia");
+    var b = Solicitud(2,"Persona Garcio");
+    foreach(var filas in new[] { new[] { a,b }, new[] { b,a } })
+    {
+        var s = new AsignacionRnd(filas,reglasRnd);
+        s.PorSimilitud([new("A","PERSONA GARCIU",diaRnd,9)]);
+        Ver(s.Localizados.Count == 0 && s.Revisiones.Count == 2, "Asignación al azar por orden de Excel.");
+    }
+    var reservada = new AsignacionRnd([a],reglasRnd);
+    reservada.Reservar("A","OTRA PERSONA",diaRnd,9);
+    reservada.PorSimilitud([new("A","PERSONA GRACIA",diaRnd,9)]);
+    Ver(reservada.Revisiones.ContainsKey(1) && reservada.Localizados.Count == 0,"Reutilizó un folio de otra detención.");
+    var doble = new AsignacionRnd([a,a with {Registro=a.Registro with {Fila=2,Corporacion="OTRA"}}],reglasRnd);
+    doble.PorNombreExacto([new("A","PERSONA GARCIA",diaRnd,9)],false);
+    Ver(doble.Localizados.Count==2 && doble.Localizados.Values.Select(c=>c.Folio).Distinct().Count()==1,"Perdió un reporte del mismo hecho.");
+});
+Probar("RND_FA exige fecha coincidente por nombre y deja sólo aviso con fecha distinta", () =>
+{
+    var s = new AsignacionRnd([Solicitud(1,"Persona prueba")],reglasRnd);
+    s.PorNombreExacto([new("FA","PERSONA PRUEBA",diaRnd.AddDays(2),9)],true);
+    Ver(!s.Localizados.Any() && s.AvisosFa.Contains(1), "Clasificó la advertencia como detención administrativa confirmada.");
+});
+
+Probar("RND aplica la ventana de inserción a cada fila de un lote mixto", () =>
+{
+    var reglas = new CriteriosCruceRnd { DesdeRnd = new(2025,1,1), InicioHistorico = new(2025,6,13), DiasAnticipacion = 7 };
+    var inicio = new DateTime(2026,11,1);
+    var vigente = Solicitud(1,"Nombre prueba") with {DesdeNombre=reglas.DesdeNombre(inicio,diaRnd)};
+    var historica = Solicitud(2,"Otra prueba",diaRnd.AddMonths(-1)) with {DesdeNombre=reglas.DesdeNombre(inicio,diaRnd.AddMonths(-1))};
+    Ver(vigente.DesdeNombre == inicio.AddDays(-7) && historica.DesdeNombre == new DateTime(2025,6,6), "Ventana calculada sobre la fecha equivocada.");
+    var s = new AsignacionRnd([vigente,historica],reglasRnd);
+    s.PorNombreExacto([new("A",vigente.Nombre,diaRnd,9,vigente.DesdeNombre.AddDays(-1)),new("B",historica.Nombre,diaRnd,9,historica.DesdeNombre)],false);
+    Ver(!s.Localizados.ContainsKey(1) && s.Localizados[2].Folio=="B","La fila histórica amplió la ventana de otra fila o se excluyó el límite inferior.");
+});
 Probar("RND elige última tabla diaria válida, excluye FA y fechas futuras", () =>
 {
     var tabla = CruceRndService.UltimaTabla(["tablero_rnd_20261108", "tablero_rnd_20261109_fa", "tablero_rnd_20261109", "tablero_rnd_20261110", "tablero_rnd_20260230", "tablero_rnd_20261109];DROP"], new DateTime(2026, 11, 9));

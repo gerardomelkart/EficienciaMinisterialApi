@@ -103,7 +103,8 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
             return BadRequest(new { mensaje = "Seleccione un periodo quincenal habilitado." });
         }
         var periodosDisponibles = await catalogos.ObtenerPeriodosAsync(Usuario);
-        if(!periodosDisponibles.Any(p => p.Id == idPeriodo))
+        var periodo = periodosDisponibles.FirstOrDefault(p => p.Id == idPeriodo);
+        if(periodo == null)
         {
             return BadRequest(new { mensaje = "La quincena no está disponible o la corporación ya tiene una entrega confirmada. Actualice los periodos." });
         }
@@ -146,7 +147,7 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
             return Ok(new { valido = false, idCarga = (Guid?)null, totalRegistros = resultado.Registros.Count,
                 errores = duplicados, avisos = resultado.Avisos });
         }
-        var cruce = await rnd.CruzarAsync(resultado.Registros);
+        var cruce = await rnd.CruzarAsync(resultado.Registros, periodo.Inicio, periodo.Fin);
         var registrosPorFila = resultado.Registros.ToDictionary(r => r.Fila);
         var detallePorFila = new Dictionary<int, IncidenciaValidacion>();
         IncidenciaValidacion Detalle(int fila)
@@ -162,6 +163,7 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
             valido, idCarga, totalRegistros = resultado.Registros.Count,
             errores = resultado.Errores.Select(ConDetalle).ToArray(),
             avisos = resultado.Avisos.Select(ConDetalle).ToArray(),
+            metodos = cruce.Metodos, enlaces = cruce.Enlaces(fila => fila),
             cruces = incluirCruces ? resultado.Registros.Select(r => Detalle(r.Fila)).ToArray() : null
         };
         foreach(var administrativa in cruce.Administrativas)
@@ -178,6 +180,13 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
         foreach(var registro in resultado.Registros)
         {
             var coincidencias = cruce.Filas.GetValueOrDefault(registro.Fila) ?? [];
+            if(cruce.FoliosFueraDePeriodo.Contains(registro.Fila))
+                resultado.Avisos.Add(new(registro.Fila, "FOLIO_RND", "La fecha del folio está fuera del periodo de entrega. El folio también se buscó en RND.", registro.FolioRnd));
+            if(cruce.Revisiones.TryGetValue(registro.Fila, out var motivoRevision))
+            {
+                resultado.Avisos.Add(new(registro.Fila, "RND", motivoRevision, registro.FolioRnd));
+                continue;
+            }
             if(coincidencias.Count == 0)
             {
                 var aviso = cruce.NombresConOtraFecha.Contains(registro.Fila)
