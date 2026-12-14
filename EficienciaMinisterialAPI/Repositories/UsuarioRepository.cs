@@ -60,7 +60,7 @@ public sealed class UsuarioRepository(SqlConnectionFactory factory)
     {
         await using var db = await factory.AbrirAsync();
         return await db.QuerySingleOrDefaultAsync<UsuarioAutenticacion>("""
-            SELECT id, password_hash AS PasswordHash FROM seguridad.usuario
+            SELECT id, password_hash AS PasswordHash, version_credenciales AS VersionCredenciales FROM seguridad.usuario
             WHERE usuario = @usuario AND activo = 1 AND eliminado = 0
             """, new { usuario });
     }
@@ -116,7 +116,7 @@ public sealed class UsuarioRepository(SqlConnectionFactory factory)
         return id;
     }
 
-    public async Task<bool> ActualizarAsync(int id, ActualizarUsuarioRequest request, int actor)
+    public async Task<bool> ActualizarAsync(int id, ActualizarUsuarioRequest request, int actor, string? hashTemporal)
     {
         await using var db = await factory.AbrirAsync();
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync();
@@ -149,6 +149,16 @@ public sealed class UsuarioRepository(SqlConnectionFactory factory)
             DELETE seguridad.usuario_acceso WHERE id_usuario = @id;
             """, new { id, Usuario = request.Usuario.Trim(), Nombre = request.Nombre.Trim(), request.Activo, principal.Rol, principal.Institucion, principal.Ambito, principal.Entidad }, tx);
         await GuardarAccesosAsync(db, tx, id, request.Accesos);
+        if(hashTemporal != null)
+        {
+            await db.ExecuteAsync("""
+                UPDATE seguridad.usuario
+                SET password_hash=@hashTemporal, debe_cambiar_password=1, version_credenciales=version_credenciales+1
+                WHERE id=@id;
+                INSERT seguridad.bitacora(id_usuario, accion, id_usuario_objetivo)
+                VALUES(@actor, 'RESTABLECER_PASSWORD', @id);
+                """, new { id, actor, hashTemporal }, tx);
+        }
         // Solo identificador interno del objetivo; no se registra contraseña ni nombre.
         await db.ExecuteAsync("INSERT seguridad.bitacora(id_usuario, accion, id_usuario_objetivo) VALUES(@actor, 'ACTUALIZAR_USUARIO', @id)", new { actor, id }, tx);
         await tx.CommitAsync();

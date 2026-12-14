@@ -64,3 +64,9 @@ El Excel de pendientes admite correcciones de folio, nombre, fecha y entidad de 
 Pruebas locales con SQL Server 2022 y datos ficticios. Pasaron 60 verificaciones de reglas y las dos pruebas de integración, incluida la repetición de 019. De 1,969 registros quedaron 422 pendientes tras editar un nombre que solo coincidía en otra entidad. Al corregir la entidad quedaron 421 con advertencia por fecha. Con fecha coincidente se quitó la advertencia. Se comprobó la separación de valores después de tres confirmaciones, el acceso estatal, la plantilla de Fiscalía de destino, el reporte y la coincidencia de entidades y totales entre acuse previo y definitivo.
 
 Angular compiló con aviso de tamaño inicial (848.98 kB frente a 750 kB). El ejecutor de verificaciones de .NET notificó NU1903 para Microsoft.DotNet.ILCompiler 10.0.0. En QA repetir con el mismo corte de RND y verificar los permisos de la entidad de origen y de la corregida.
+
+## Restablecimiento de contraseña · 14 de diciembre de 2026
+
+API sobre 1501131 y frontend a7254a0. Actualizar primero la API. Se reutilizan las columnas de la migración 007, sin SQL adicional. El superusuario puede asignar una contraseña temporal a otra cuenta al editarla. El restablecimiento queda en bitácora, invalida las sesiones y exige cambio al ingresar. La exención del superusuario aplica solo a credenciales iniciales de versión cero.
+
+Pasaron 60 verificaciones de reglas y una prueba local con cuenta ficticia en SQL Server 2022 que cubrió edición sin contraseña, confirmación distinta, restablecimiento, versión de credenciales y cambio definitivo. Angular compiló con aviso de tamaño. El ejecutor de pruebas mostró NU1903 para Microsoft.DotNet.ILCompiler 10.0.0. Pendiente de despliegue y prueba en QA.

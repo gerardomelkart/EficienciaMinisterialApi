@@ -15,7 +15,9 @@ public sealed record ActualizarUsuarioRequest(
     [Required, MaxLength(80)] string Usuario,
     [Required, MaxLength(200)] string Nombre,
     bool Activo,
-    [Required, MinLength(1)] List<AccesoUsuario> Accesos);
+    [Required, MinLength(1)] List<AccesoUsuario> Accesos,
+    [MinLength(8), MaxLength(72)] string? PasswordTemporal = null,
+    [MaxLength(72)] string? Confirmacion = null);
 public sealed record CambiarPasswordRequest(
     [Required, MaxLength(200)] string PasswordActual,
     [Required, MinLength(8), MaxLength(72)] string PasswordNueva,
@@ -41,7 +43,9 @@ public sealed class UsuarioInfo
     public bool CambioPasswordPendiente { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public int VersionCredenciales { get; set; }
-    public bool DebeCambiarPassword => CambioPasswordPendiente && !Accesos.Any(a => a.Rol == "SUPER_USUARIO");
+    // La exención del superusuario solo aplica a su contraseña inicial.
+    public bool DebeCambiarPassword => CambioPasswordPendiente
+        && (VersionCredenciales > 0 || !Accesos.Any(a => a.Rol == "SUPER_USUARIO"));
     public int IdAcceso { get; set; }
     public List<AccesoUsuario> Accesos { get; set; } = [];
 
@@ -70,6 +74,7 @@ public sealed class UsuarioInfo
 }
 public sealed class UsuarioAutenticacion
 {
+    public int VersionCredenciales { get; set; }
     public int Id { get; set; }
     public string PasswordHash { get; set; } = "";
 }

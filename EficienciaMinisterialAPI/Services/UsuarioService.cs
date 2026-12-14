@@ -20,8 +20,10 @@ public sealed class UsuarioService(UsuarioRepository repository, CatalogoReposit
         {
             return null;
         }
+        var cuenta = await ObtenerAsync(usuario.Id);
+        if(cuenta == null || cuenta.VersionCredenciales != usuario.VersionCredenciales) return null;
         await repository.RegistrarLoginAsync(usuario.Id);
-        return await ObtenerAsync(usuario.Id);
+        return cuenta;
     }
 
     public async Task CambiarPasswordAsync(UsuarioInfo usuario, CambiarPasswordRequest request)
@@ -69,7 +71,19 @@ public sealed class UsuarioService(UsuarioRepository repository, CatalogoReposit
             throw new ArgumentException("Indique nombre y usuario.");
         }
         await ValidarAccesosAsync(request.Accesos);
-        return await repository.ActualizarAsync(id, request, actor);
+        string? hashTemporal = null;
+        if(request.PasswordTemporal != null || request.Confirmacion != null)
+        {
+            if(id == actor)
+                throw new ArgumentException("Use el cambio de contraseña personal para su propia cuenta.");
+            var temporal = request.PasswordTemporal;
+            if(string.IsNullOrWhiteSpace(temporal) || temporal.Length < 8 || System.Text.Encoding.UTF8.GetByteCount(temporal) > 72)
+                throw new ArgumentException("La contraseña temporal debe tener al menos 8 caracteres y máximo 72 bytes UTF-8.");
+            if(temporal != request.Confirmacion)
+                throw new ArgumentException("Las contraseñas no coinciden.");
+            hashTemporal = BCrypt.Net.BCrypt.HashPassword(temporal, 12);
+        }
+        return await repository.ActualizarAsync(id, request, actor, hashTemporal);
     }
 
     public static void ValidarEstructuraAccesos(List<AccesoUsuario> accesos, List<PerfilInfo> perfiles, List<AmbitoInfo> ambitos)

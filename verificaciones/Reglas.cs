@@ -130,6 +130,8 @@ Probar("Primer login obligatorio excepto cuentas con acceso de superusuario", ()
     Ver(cuenta.DebeCambiarPassword, "Consulta debe cambiar contraseña");
     cuenta.Accesos.Add(new() { Rol = "SUPER_USUARIO" });
     Ver(!cuenta.DebeCambiarPassword, "Superusuario debe quedar exento aunque su acceso elegido sea consulta");
+    cuenta.VersionCredenciales++;
+    Ver(cuenta.DebeCambiarPassword, "Una contraseña restablecida exige cambio incluso con acceso de superusuario");
     cuenta.Accesos.RemoveAt(1);
     cuenta.CambioPasswordPendiente = false;
     Ver(!cuenta.DebeCambiarPassword, "No debe repetir el cambio después de completarlo");
