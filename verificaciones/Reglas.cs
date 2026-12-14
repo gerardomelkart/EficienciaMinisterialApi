@@ -161,12 +161,69 @@ Probar("RND da prioridad al folio original y después al corregido", () =>
     s.PorNombreExacto([new("X","PERSONA DE PRUEBA",diaRnd,9)],false);
     Ver(s.Localizados[1] == new EnlaceRnd("A",ReglasCruceRnd.Folio,false) && s.Localizados[2].Metodo == ReglasCruceRnd.FolioCorregido, "Orden de folios incorrecto.");
 });
-Probar("RND permite nombre exacto con fecha distinta, fuera del bloque, y repeticiones por policía", () =>
+Probar("RND permite nombre exacto en la misma entidad con fecha de otro mes y repeticiones por policía", () =>
 {
     var s = new AsignacionRnd([Solicitud(1,"  Jésica  de-Luna ")],reglasRnd);
-    var c = new CandidatoRnd("A","JESICA DELUNA",diaRnd.AddMonths(1),23);
+    var c = new CandidatoRnd("A","JESICA DELUNA",diaRnd.AddMonths(1),9);
     s.PorNombreExacto([c,c],false);
     Ver(s.Localizados[1] == new EnlaceRnd("A",ReglasCruceRnd.Exacto,true), "Duplicado por policía o diferencia de fecha anuló el nombre exacto.");
+});
+Probar("RND exige la entidad de detención aunque el nombre y la fecha coincidan", () =>
+{
+    var fila = Solicitud(1, "Persona de prueba", entidad: 23);
+    var otra = new CandidatoRnd("A", fila.Nombre, diaRnd, 9);
+    var s = new AsignacionRnd([fila], reglasRnd);
+    s.PorNombreExacto([otra], false);
+    s.PorSimilitud([new("B", "PERSONA DE PRUEVA", diaRnd, 23)]);
+    Ver(s.EntidadesSinConfirmar.Contains(1) && !s.Localizados.ContainsKey(1), "Aceptó otra entidad o promovió un nombre más débil.");
+    var fa = new AsignacionRnd([fila], reglasRnd);
+    fa.PorNombreExacto([otra], true);
+    Ver(fa.Localizados.Count == 0, "Una falta administrativa de otra entidad bloqueó la entrega.");
+});
+Probar("RND prioriza la entidad sobre la cercanía de la fecha en homónimos", () =>
+{
+    var fila = Solicitud(1, "Persona de prueba", entidad: 23);
+    var otra = new CandidatoRnd("A", fila.Nombre, diaRnd, 9);
+    var misma = new CandidatoRnd("B", fila.Nombre, diaRnd.AddDays(1), 23);
+    var s = new AsignacionRnd([fila], reglasRnd);
+    s.PorNombreExacto([otra, misma], false);
+    Ver(s.Localizados[1] == new EnlaceRnd("B", ReglasCruceRnd.Exacto, true), "Se eligió por fecha antes de validar la entidad.");
+});
+Probar("RND mantiene el pendiente al reintentar cuando su mejor folio ya fue asignado", () =>
+{
+    var primera = Solicitud(1, "Persona Garcia");
+    var segunda = Solicitud(2, "Persona Garcia", diaRnd.AddDays(1));
+    foreach(var nombre in new[] { "PERSONA GARCIA", "PERSONA GRACIA", "PERSONA GARSSIAH" })
+    {
+        var cercano = new CandidatoRnd("A", nombre, diaRnd, 9);
+        var lejano = new CandidatoRnd("B", nombre, diaRnd.AddDays(8), 9);
+        void Cruzar(AsignacionRnd lote)
+        {
+            lote.PorNombreExacto([cercano, lejano], false);
+            lote.PorSimilitud([cercano, lejano]);
+        }
+        var inicial = new AsignacionRnd([primera, segunda], reglasRnd);
+        Cruzar(inicial);
+        Ver(inicial.Localizados[1].Folio == "A" && inicial.Revisiones.ContainsKey(2), "Falló el conflicto inicial.");
+        var pendientes = new AsignacionRnd([segunda], reglasRnd);
+        pendientes.Reservar("A", primera.Nombre, diaRnd, 9);
+        Cruzar(pendientes);
+        Ver(pendientes.Revisiones.ContainsKey(2) && pendientes.Localizados.Count == 0, "El reintento promovió un folio más débil.");
+    }
+});
+Probar("RND conserva empates con folios reservados y admite un nuevo candidato mejor", () =>
+{
+    var fila = Solicitud(1, "Nombre de prueba");
+    var a = new CandidatoRnd("A", fila.Nombre, diaRnd.AddDays(-1), 9);
+    var b = new CandidatoRnd("B", fila.Nombre, diaRnd.AddDays(1), 9);
+    var s = new AsignacionRnd([fila], reglasRnd);
+    s.Reservar("A", fila.Nombre, diaRnd.AddDays(-1), 9);
+    s.PorNombreExacto([a, b], false);
+    Ver(s.Revisiones.ContainsKey(1) && s.Localizados.Count == 0, "La reserva deshizo el empate.");
+    var actualizado = new AsignacionRnd([fila], reglasRnd);
+    actualizado.Reservar("A", fila.Nombre, diaRnd.AddDays(-1), 9);
+    actualizado.PorNombreExacto([a, b, new("C", fila.Nombre, diaRnd, 9)], false);
+    Ver(actualizado.Localizados[1].Folio == "C", "Se ignoró un folio nuevo más cercano.");
 });
 Probar("RND homónimos empatados quedan por revisar y no descienden a fonética", () =>
 {

@@ -68,6 +68,12 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
         var fa = new AsignacionRnd(pendientes, reglas);
         var faltas = await CruzarSerieAsync(pendientes, fa, true, reglas, entidades, sinDato);
         foreach(var (fila, motivo) in fa.Revisiones) resultado.Revisiones[fila] = motivo;
+        // Un homónimo de otra entidad no debe ocultar una falta administrativa de la entidad reportada.
+        foreach(var fila in normal.EntidadesSinConfirmar)
+        {
+            if(!faltas.Filas.ContainsKey(fila))
+                resultado.Revisiones.TryAdd(fila, "Por revisar. El nombre coincide en RND, pero no se pudo confirmar la entidad de detención reportada. Verifica el folio.");
+        }
         resultado.NombresConOtraFecha.UnionWith(fa.AvisosFa);
         return resultado with { TablaFa = faltas.Tabla, Administrativas = faltas.Filas };
     }
@@ -176,6 +182,12 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
             """, new { desdeRnd }, tx, commandTimeout: 180);
         asignacion.PorFolio(encontrados.ToHashSet(StringComparer.OrdinalIgnoreCase));
 
+        using var alias = new DataTable();
+        alias.Columns.Add("valor", typeof(string));
+        alias.Columns.Add("entidad", typeof(byte));
+        foreach(var (valor, entidad) in entidades) alias.Rows.Add(valor, entidad);
+        await DatosRelacionales.CopiarAsync(db, tx, alias, "#entidades");
+        const string unirEntidad = "JOIN #entidades e ON e.valor = TRIM(r.ENTIDAD_DETENCION) COLLATE " + colacion;
         if(asignacion.Pendientes.Any())
         {
             await CopiarClavesAsync(db, tx, "#nombres", "nombre", asignacion.Pendientes.Select(s => s.Nombre));
@@ -183,12 +195,14 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
             // La rama de símbolos permite aplicar la misma limpieza C# a nombres históricamente capturados con puntuación.
             var exactos = await db.QueryAsync<CandidatoRnd>($"""
                 SELECT DISTINCT {folioSql} Folio, {nombrePr} Nombre, CONVERT(date,r.FECHA_DETENCION) Fecha,
-                    CAST(0 AS tinyint) Entidad, CONVERT(date,r.FECHA_INSERTA) Insercion
+                    ISNULL(e.entidad, 0) Entidad, CONVERT(date,r.FECHA_INSERTA) Insercion
                 FROM {fuente} r JOIN #nombres n ON {nombreSql}=n.nombre COLLATE {colacion}
+                LEFT {unirEntidad}
                 WHERE r.FECHA_INSERTA>=@desde AND LEN({folioSql}) BETWEEN 1 AND 40 AND {admitido}
                 UNION
-                SELECT {folioSql}, {nombrePr}, CONVERT(date,r.FECHA_DETENCION), CAST(0 AS tinyint), CONVERT(date,r.FECHA_INSERTA)
-                FROM {fuente} r WHERE r.FECHA_INSERTA>=@desde AND LEN({folioSql}) BETWEEN 1 AND 40 AND {admitido}
+                SELECT {folioSql}, {nombrePr}, CONVERT(date,r.FECHA_DETENCION), ISNULL(e.entidad, 0), CONVERT(date,r.FECHA_INSERTA)
+                FROM {fuente} r LEFT {unirEntidad}
+                WHERE r.FECHA_INSERTA>=@desde AND LEN({folioSql}) BETWEEN 1 AND 40 AND {admitido}
                     AND ({nombreSql} COLLATE {colacion} LIKE N'%[^A-Z0-9 ]%' OR {nombreSql} LIKE N'%  %' OR {nombreSql} IS NULL)
                 OPTION(RECOMPILE);
                 """, new { desde }, tx, commandTimeout: 180);
@@ -196,11 +210,6 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
         }
         if(!fa && asignacion.Pendientes.Any())
         {
-            using var alias = new DataTable();
-            alias.Columns.Add("valor", typeof(string));
-            alias.Columns.Add("entidad", typeof(byte));
-            foreach(var (valor, entidad) in entidades) alias.Rows.Add(valor, entidad);
-            await DatosRelacionales.CopiarAsync(db, tx, alias, "#entidades");
             using var bloques = new DataTable();
             bloques.Columns.Add("entidad", typeof(byte));
             bloques.Columns.Add("mes", typeof(DateTime));
@@ -211,7 +220,7 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
             await DatosRelacionales.CopiarAsync(db, tx, bloques, "#bloques");
             var candidatos = await db.QueryAsync<CandidatoRnd>($"""
                 SELECT DISTINCT {folioSql} Folio,{nombrePr} Nombre,CONVERT(date,r.FECHA_DETENCION) Fecha,e.entidad Entidad,CONVERT(date,r.FECHA_INSERTA) Insercion
-                FROM {fuente} r JOIN #entidades e ON e.valor=r.ENTIDAD_DETENCION COLLATE {colacion}
+                FROM {fuente} r {unirEntidad}
                 JOIN #bloques b ON b.entidad=e.entidad AND r.FECHA_DETENCION>=b.mes AND CONVERT(date,r.FECHA_DETENCION)<=EOMONTH(b.mes)
                 WHERE r.FECHA_INSERTA>=b.desde AND LEN({folioSql}) BETWEEN 1 AND 40 AND {admitido} OPTION(RECOMPILE);
                 """, transaction: tx, commandTimeout: 180);
@@ -230,16 +239,22 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
                     CONCAT_WS(' ', NULLIF(TRIM(r.NOMBRE_MP),''),NULLIF(TRIM(r.APELLIDO_PATERNO_MP),''),NULLIF(TRIM(r.APELLIDO_MATERNO_MP),'')) NombreMp,
                     TRY_CONVERT(datetime2,r.FECHA_DETENCION) FechaDetencion,r.ENTIDAD_DETENCION Entidad,r.NOMBRE_FISCALIA Fiscalia,
                     r.NOMBRE_FUERO Fuero,r.Municipio,r.Autoridad,r.Motivo,r.Tipo,r.Edad,r.FechaNacimiento,r.Sexo,
-                    r.Nacionalidad,r.Delito,r.Institucion,r.InstitucionOficial
-                FROM #folios k JOIN {fuente} r ON {folioSql}=k.folio COLLATE {colacion} WHERE r.FECHA_INSERTA>=@desdeRnd AND {admitido} OPTION(RECOMPILE);
+                    r.Nacionalidad,r.Delito,r.Institucion,r.InstitucionOficial, e.entidad IdEntidad
+                FROM #folios k JOIN {fuente} r ON {folioSql}=k.folio COLLATE {colacion}
+                LEFT {unirEntidad}
+                WHERE r.FECHA_INSERTA>=@desdeRnd AND {admitido} OPTION(RECOMPILE);
                 """, new { desdeRnd }, tx, commandTimeout: 180);
-            var porFolio = detalles.GroupBy(r => (r.Folio, r.IdDetenido, r.IdDetencion))
-                .Select(Agrupar).ToLookup(c => c.Folio, StringComparer.OrdinalIgnoreCase);
+            var porFolio = detalles.GroupBy(r => (r.Folio, r.IdDetenido, r.IdDetencion, r.IdEntidad))
+                .Select(g => (g.Key.IdEntidad, Persona: Agrupar(g)))
+                .ToLookup(c => c.Persona.Folio, StringComparer.OrdinalIgnoreCase);
             foreach(var s in registros)
             {
                 var fila = s.Registro.Fila;
                 if(!asignacion.Localizados.TryGetValue(fila, out var enlace)) continue;
-                var personas = porFolio[enlace.Folio].ToList();
+                var porFolioInformado = enlace.Metodo is ReglasCruceRnd.Folio or ReglasCruceRnd.FolioCorregido;
+                var personas = porFolio[enlace.Folio]
+                    .Where(c => porFolioInformado || c.IdEntidad == s.Registro.Entidad)
+                    .Select(c => c.Persona).ToList();
                 if(personas.Count > 1)
                 {
                     personas = personas.Where(c => s.Nombre.Length > 0 && ReglasCruceRnd.Nombre(c.NombrePr) == s.Nombre).ToList();
@@ -256,7 +271,7 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
         }
         await tx.CommitAsync();
         logger.LogInformation("Cruce {Tabla}: {Filas} filas, {Localizadas} localizadas, {Revisar} por revisar en {Ms} ms",
-            tabla, registros.Count, filas.Count, asignacion.Revisiones.Count, reloj.ElapsedMilliseconds);
+            tabla, registros.Count, filas.Count, asignacion.Revisiones.Count + asignacion.EntidadesSinConfirmar.Count, reloj.ElapsedMilliseconds);
         return new ResultadoCruceRnd(tabla, DateTime.ParseExact(tabla.Substring(12,8), "yyyyMMdd", CultureInfo.InvariantCulture), filas)
         {
             Revisiones = asignacion.Revisiones,
@@ -335,6 +350,7 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
         public string NombrePr { get; set; } = "";
         public string NombreMp { get; set; } = "";
         public DateTime? FechaDetencion { get; set; }
+        public byte? IdEntidad { get; set; }
         public string Entidad { get; set; } = "";
         public string Fiscalia { get; set; } = "";
         public string Fuero { get; set; } = "";

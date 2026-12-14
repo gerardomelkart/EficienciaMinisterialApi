@@ -44,3 +44,13 @@ La carga inicial y Pendientes RND comparten el cruce por folio, nombre exacto, s
 Para desplegar, aplicar primero el script 018 en la base de Eficiencia Ministerial (BD 5763cae), publicar esta versión de la API y después el frontend b2afaf3. DBBridge mantiene su versión actual.
 
 Validación local con datos ficticios en SQL Server 2022: 55 verificaciones de reglas y 15 comprobaciones de integración, incluidas confirmación de pendientes, acuse previo, folios compartidos y vista previa desactualizada. Angular compiló con una advertencia de tamaño. Pendientes para QA: aplicar 018 y contrastar una quincena con los resultados del área en R, revisando diferencias por registro y tiempos con volumen real.
+
+## Reintentos de Pendientes RND · 14 de diciembre de 2026
+
+API sobre 9e04531. La carga inicial y el reintento comparan primero todos los candidatos del mismo nivel. Si el mejor folio está ocupado por otra detención o hay empate, la fila queda por revisar. Un folio nuevo con mejor coincidencia sigue siendo elegible.
+
+Por ajuste al paso 2 de la nota del 11 de diciembre, el nombre exacto requiere la misma entidad de detención según el catálogo y sus alias. Una fecha distinta genera advertencia. Cuando el nombre solo aparece fuera de la entidad, se comprueba RND_FA en la entidad reportada antes de dejar la fila por revisar. Se conserva la prioridad del folio explícito.
+
+Prueba local sobre SQL Server 2022 con datos ficticios y el esquema hasta 018. Pasaron 59 verificaciones de reglas, además de las pruebas con y sin índices, homónimos, faltas administrativas y confirmación de pendientes. En el escenario de 1,969 registros, los 422 pendientes se conservaron al reintentar y al editar un nombre que solo coincidía en otra entidad. Una nueva coincidencia en la entidad correcta dejó 421.
+
+Publicar solo la API. Sin SQL adicional. En QA verificar con una carga nueva y el mismo corte de RND. Las entregas confirmadas conservan sus resultados históricos.

@@ -10,9 +10,10 @@ public sealed class AsignacionRnd(IReadOnlyList<SolicitudRnd> solicitudes, Crite
 {
     public Dictionary<int, EnlaceRnd> Localizados { get; } = [];
     public Dictionary<int, string> Revisiones { get; } = [];
+    public HashSet<int> EntidadesSinConfirmar { get; } = [];
     public HashSet<int> AvisosFa { get; } = [];
     public IEnumerable<SolicitudRnd> Pendientes => solicitudes.Where(s => !Localizados.ContainsKey(s.Registro.Fila)
-        && !Revisiones.ContainsKey(s.Registro.Fila) && s.Nombre.Length > 0);
+        && !Revisiones.ContainsKey(s.Registro.Fila) && !EntidadesSinConfirmar.Contains(s.Registro.Fila) && s.Nombre.Length > 0);
 
     private readonly Dictionary<string, HashSet<(string Nombre, DateTime Fecha, byte Entidad)>> ocupados = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> enRevision = new(StringComparer.OrdinalIgnoreCase);
@@ -47,8 +48,15 @@ public sealed class AsignacionRnd(IReadOnlyList<SolicitudRnd> solicitudes, Crite
         var indice = candidatos.ToLookup(c => c.Nombre);
         Aplicar(ReglasCruceRnd.Exacto, s =>
         {
-            var opciones = indice[s.Nombre].Where(c => c.Insercion >= s.DesdeNombre).Select(c => new Eleccion(s, c, 0, Dias(s, c)));
-            if(!administrativas) return opciones;
+            var porNombre = indice[s.Nombre].Where(c => c.Insercion >= s.DesdeNombre);
+            var opciones = porNombre.Where(c => c.Entidad == s.Registro.Entidad && c.Entidad != 0)
+                .Select(c => new Eleccion(s, c, 0, Dias(s, c))).ToArray();
+            if(!administrativas)
+            {
+                if(opciones.Length == 0 && porNombre.Any())
+                    EntidadesSinConfirmar.Add(s.Registro.Fila);
+                return opciones;
+            }
             var mismaFecha = opciones.Where(e => e.Dias == 0).ToArray();
             if(mismaFecha.Length == 0 && opciones.Any(e => e.Candidato.Fecha.HasValue)) AvisosFa.Add(s.Registro.Fila);
             return mismaFecha;
@@ -99,14 +107,8 @@ public sealed class AsignacionRnd(IReadOnlyList<SolicitudRnd> solicitudes, Crite
         {
             Eleccion? mejor = null;
             HashSet<string>? empatados = null;
-            bool reservado = false;
             foreach(var e in opciones(s))
             {
-                if(enRevision.Contains(e.Candidato.Folio) || (ocupados.TryGetValue(e.Candidato.Folio, out var previos) && !previos.Contains(Identidad(s))))
-                {
-                    reservado = true;
-                    continue;
-                }
                 int orden = mejor == null ? -1 : (e.Distancia, e.Dias).CompareTo((mejor.Distancia, mejor.Dias));
                 if(orden < 0)
                 {
@@ -124,9 +126,15 @@ public sealed class AsignacionRnd(IReadOnlyList<SolicitudRnd> solicitudes, Crite
                 disputados.UnionWith(empatados);
                 Revisiones[s.Registro.Fila] = $"Por revisar ({metodo}). Hay varios folios con la misma coincidencia. Verifica el folio de la detención.";
             }
-            else if(mejor != null) elegidos.Add(mejor);
-            else if(reservado)
-                Revisiones[s.Registro.Fila] = $"Por revisar ({metodo}). El folio candidato ya corresponde a otro registro. Verifica el folio informado.";
+            else if(mejor != null)
+            {
+                // Excluir los folios ocupados antes de comparar promovería al segundo candidato al reintentar los pendientes.
+                var folio = mejor.Candidato.Folio;
+                if(enRevision.Contains(folio) || (ocupados.TryGetValue(folio, out var previos) && !previos.Contains(Identidad(s))))
+                    Revisiones[s.Registro.Fila] = $"Por revisar ({metodo}). El mejor folio ya está asignado a otra detención o en revisión. Verifica el folio informado.";
+                else
+                    elegidos.Add(mejor);
+            }
         }
         // Resolver toda la etapa antes de reservar evita que el orden del Excel decida el ganador.
         foreach(var grupo in elegidos.GroupBy(e => e.Candidato.Folio, StringComparer.OrdinalIgnoreCase))
