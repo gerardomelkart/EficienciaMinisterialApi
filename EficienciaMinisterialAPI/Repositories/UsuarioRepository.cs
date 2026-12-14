@@ -11,7 +11,7 @@ public sealed class UsuarioRepository(SqlConnectionFactory factory)
         await using var db = await factory.AbrirAsync();
         using var datos = await db.QueryMultipleAsync("""
             SELECT id, usuario, nombre, activo, debe_cambiar_password AS CambioPasswordPendiente, version_credenciales AS VersionCredenciales FROM seguridad.usuario WHERE id = @id AND activo = 1 AND eliminado = 0;
-            SELECT id, rol, institucion, ambito, entidad FROM seguridad.usuario_acceso WHERE id_usuario = @id ORDER BY id;
+            SELECT id, rol, modulo_consulta AS ModuloConsulta, institucion, ambito, entidad FROM seguridad.usuario_acceso WHERE id_usuario = @id ORDER BY id;
             """, new { id });
         var usuario = await datos.ReadSingleOrDefaultAsync<UsuarioInfo>();
         var accesos = (await datos.ReadAsync<AccesoUsuario>()).ToList();
@@ -31,7 +31,7 @@ public sealed class UsuarioRepository(SqlConnectionFactory factory)
         await using var db = await factory.AbrirAsync();
         using var datos = await db.QueryMultipleAsync("""
             SELECT id, usuario, nombre, activo, eliminado, debe_cambiar_password AS CambioPasswordPendiente, version_credenciales AS VersionCredenciales FROM seguridad.usuario WHERE @incluirInactivos = 1 OR (eliminado = 0 AND activo = 1) ORDER BY nombre;
-            SELECT id, id_usuario AS IdUsuario, rol, institucion, ambito, entidad FROM seguridad.usuario_acceso WHERE id_usuario IN (SELECT id FROM seguridad.usuario WHERE @incluirInactivos = 1 OR (eliminado = 0 AND activo = 1)) ORDER BY id;
+            SELECT id, id_usuario AS IdUsuario, rol, modulo_consulta AS ModuloConsulta, institucion, ambito, entidad FROM seguridad.usuario_acceso WHERE id_usuario IN (SELECT id FROM seguridad.usuario WHERE @incluirInactivos = 1 OR (eliminado = 0 AND activo = 1)) ORDER BY id;
             """, new { incluirInactivos });
         var usuarios = (await datos.ReadAsync<UsuarioInfo>()).ToList();
         var accesos = (await datos.ReadAsync<AccesoConUsuario>()).ToLookup(a => a.IdUsuario);
@@ -39,7 +39,7 @@ public sealed class UsuarioRepository(SqlConnectionFactory factory)
         {
             usuario.Accesos = accesos[usuario.Id].Select(a => new AccesoUsuario
             {
-                Id = a.Id, Rol = a.Rol, Institucion = a.Institucion, Ambito = a.Ambito, Entidad = a.Entidad
+                Id = a.Id, Rol = a.Rol, ModuloConsulta = a.ModuloConsulta, Institucion = a.Institucion, Ambito = a.Ambito, Entidad = a.Entidad
             }).ToList();
             usuario.SeleccionarAcceso(null);
         }
@@ -50,6 +50,7 @@ public sealed class UsuarioRepository(SqlConnectionFactory factory)
     {
         public int Id { get; set; }
         public int IdUsuario { get; set; }
+        public string? ModuloConsulta { get; set; }
         public string Rol { get; set; } = "";
         public string? Institucion { get; set; }
         public string Ambito { get; set; } = "";
@@ -229,9 +230,9 @@ public sealed class UsuarioRepository(SqlConnectionFactory factory)
         foreach(var acceso in accesos)
         {
             await db.ExecuteAsync("""
-                INSERT seguridad.usuario_acceso(id_usuario, rol, institucion, ambito, entidad)
-                VALUES(@id, @Rol, @Institucion, @Ambito, @Entidad)
-                """, new { id, acceso.Rol, acceso.Institucion, acceso.Ambito, acceso.Entidad }, tx);
+                INSERT seguridad.usuario_acceso(id_usuario, rol, modulo_consulta, institucion, ambito, entidad)
+                VALUES(@id, @Rol, @ModuloConsulta, @Institucion, @Ambito, @Entidad)
+                """, new { id, acceso.Rol, acceso.ModuloConsulta, acceso.Institucion, acceso.Ambito, acceso.Entidad }, tx);
         }
     }
 }

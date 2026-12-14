@@ -474,9 +474,22 @@ Probar("Superusuario estatal se rechaza", () =>
     catch(ArgumentException) { return; }
     throw new Exception("Se aceptó alcance inválido");
 });
+Probar("Consulta distingue los módulos incluso con el mismo alcance", () =>
+{
+    var pr = new AccesoUsuario { Id=1, Rol="CONSULTA", ModuloConsulta="PRIMER_RESPONDIENTE", Ambito="NACIONAL" };
+    var fiscalia = new AccesoUsuario { Id=2, Rol="CONSULTA", ModuloConsulta="FISCALIA", Ambito="NACIONAL" };
+    UsuarioService.ValidarEstructuraAccesos([pr, fiscalia], perfiles, ambitos);
+    var u = new UsuarioInfo { Accesos = [pr, fiscalia] };
+    Ver(u.SeleccionarAcceso(1) && u.ModuloConsulta=="PRIMER_RESPONDIENTE" && u.SeleccionarAcceso(2)
+        && u.ModuloConsulta=="FISCALIA", "Se mezclaron los módulos");
+    fiscalia.Institucion = "SEDENA";
+    try { UsuarioService.ValidarEstructuraAccesos([fiscalia], perfiles, ambitos); }
+    catch(ArgumentException) { return; }
+    throw new Exception("Se aceptó corporación en Fiscalía");
+});
 Probar("Asignaciones repetidas se rechazan", () =>
 {
-    try { UsuarioService.ValidarEstructuraAccesos([new() { Rol = "CONSULTA", Ambito = "NACIONAL" }, new() { Rol = "CONSULTA", Ambito = "NACIONAL" }], perfiles, ambitos); }
+    try { UsuarioService.ValidarEstructuraAccesos([new() { Rol = "CONSULTA", ModuloConsulta = "AMBOS", Ambito = "NACIONAL" }, new() { Rol = "CONSULTA", ModuloConsulta = "AMBOS", Ambito = "NACIONAL" }], perfiles, ambitos); }
     catch(ArgumentException) { return; }
     throw new Exception("Se aceptó duplicado");
 });

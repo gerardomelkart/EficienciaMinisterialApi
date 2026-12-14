@@ -6,7 +6,7 @@ using EficienciaMinisterialAPI.Services;
 
 namespace EficienciaMinisterialAPI.Controllers;
 [ApiController]
-[Authorize(Roles = "SUPER_USUARIO,PRIMER_RESPONDIENTE,CONSULTA")]
+[Authorize(Roles = "SUPER_USUARIO,PRIMER_RESPONDIENTE,CONSULTA_PR")]
 [Route("api/informes/primer-respondiente")]
 public sealed class InformesController(InformePrimerRespondienteRepository informes) : ControllerBase
 {

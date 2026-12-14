@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace EficienciaMinisterialAPI.Controllers;
 
-[ApiController, Authorize(Roles = "SUPER_USUARIO,CONSULTA,FISCALIA,PRIMER_RESPONDIENTE")]
+[ApiController, Authorize(Roles = "SUPER_USUARIO,CONSULTA_PR,FISCALIA,PRIMER_RESPONDIENTE")]
 [Route("api/informes/detenciones")]
 public sealed class DetencionesController(SqlConnectionFactory factory) : ControllerBase
 {
@@ -19,7 +19,7 @@ public sealed class DetencionesController(SqlConnectionFactory factory) : Contro
     {
         nacional = Usuario.Rol == "SUPER_USUARIO" || Usuario.Ambito == "NACIONAL",
         asignada = Usuario.Entidad,
-        primerRespondiente = Usuario.Rol == "PRIMER_RESPONDIENTE",
+        primerRespondiente = Usuario.Rol == "PRIMER_RESPONDIENTE" || (Usuario.Rol == "CONSULTA" && Usuario.Institucion != null),
         institucion = Usuario.Institucion,
         anio, mes, quincena, entidad
     };

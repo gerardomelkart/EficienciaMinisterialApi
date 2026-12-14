@@ -22,7 +22,7 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
             0 Recibidos, CAST(0 AS bit) Acumulada, CAST(NULL AS tinyint) EntidadFiscalia
         FROM primer_respondiente.carga c JOIN seguridad.usuario u ON u.id=c.id_usuario
         WHERE c.estado='CONFIRMADA' AND c.vigente=1 AND c.reabierta=0
-          AND (@Rol='SUPER_USUARIO' OR (@Rol='CONSULTA'
+          AND (@Rol='SUPER_USUARIO' OR (@Rol='CONSULTA' AND @ModuloConsulta IN ('PRIMER_RESPONDIENTE','AMBOS')
               AND (@Institucion IS NULL OR @Institucion=c.institucion)
               AND (@Ambito='NACIONAL' OR EXISTS (
                   SELECT 1 FROM primer_respondiente.registro r WHERE r.id_carga=c.id AND r.entidad=@EntidadConsulta)))
@@ -37,7 +37,7 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
         FROM fiscalia.entrega e JOIN seguridad.usuario u ON u.id=e.usuario
         LEFT JOIN catalogo.entidad n ON n.id=e.entidad
         WHERE e.vigente=1 AND e.reabierta=0
-          AND (@Rol='SUPER_USUARIO' OR (@Rol='CONSULTA' AND (@Ambito='NACIONAL' OR e.entidad=@EntidadConsulta))
+          AND (@Rol='SUPER_USUARIO' OR (@Rol='CONSULTA' AND @ModuloConsulta IN ('FISCALIA','AMBOS') AND (@Ambito='NACIONAL' OR e.entidad=@EntidadConsulta))
               OR (@Rol='FISCALIA' AND (
                   (@Ambito='ESTATAL' AND e.entidad=@EntidadConsulta)
                   OR (@Ambito='NACIONAL' AND e.entidad IS NULL AND e.usuario=@UsuarioActivo))))
@@ -77,7 +77,7 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
             WITH entregas AS ({Entregas})
             SELECT * FROM entregas WHERE @modulo IS NULL OR Modulo=@modulo
             ORDER BY Fecha DESC, Folio;
-            """, new { UsuarioActivo = Usuario.Id, Usuario.Rol, Usuario.Ambito, Usuario.Institucion,
+            """, new { UsuarioActivo = Usuario.Id, Usuario.Rol, Usuario.ModuloConsulta, Usuario.Ambito, Usuario.Institucion,
                 EntidadConsulta = EntidadConsulta(Usuario), modulo = fiscalia is null ? null : Modulo(fiscalia.Value) });
         var filas = entregas.Select(e => new {
             e.Id, acuseModulo = e.Modulo, e.Modulo, e.Usuario, e.Inicio, e.Fin, e.Folio, e.Registros, e.Alcance,
@@ -111,7 +111,7 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
         var entregas = (await db.QueryAsync<Entrega>($"""
             WITH entregas AS ({Entregas})
             SELECT * FROM entregas WHERE Id=@id AND Modulo=@modulo;
-            """, new { UsuarioActivo = usuario.Id, usuario.Rol, usuario.Ambito, usuario.Institucion, EntidadConsulta = EntidadConsulta(usuario), id, modulo = Modulo(fiscalia) })).ToList();
+            """, new { UsuarioActivo = usuario.Id, usuario.Rol, usuario.ModuloConsulta, usuario.Ambito, usuario.Institucion, EntidadConsulta = EntidadConsulta(usuario), id, modulo = Modulo(fiscalia) })).ToList();
         foreach(var entrega in entregas.Where(e => e.Modulo == "Primer respondiente"))
         {
             var entidades = await db.QueryAsync<string>("""

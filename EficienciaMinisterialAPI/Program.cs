@@ -105,7 +105,15 @@ try
                     context.Fail("Usuario inactivo.");
                     return;
                 }
-                ((ClaimsIdentity)context.Principal!.Identity!).AddClaim(new Claim(ClaimTypes.Role, usuario.Rol));
+                var identidad = (ClaimsIdentity)context.Principal!.Identity!;
+                identidad.AddClaim(new Claim(ClaimTypes.Role, usuario.Rol));
+                if(usuario.Rol == "CONSULTA")
+                {
+                    if(usuario.ModuloConsulta is "PRIMER_RESPONDIENTE" or "AMBOS")
+                        identidad.AddClaim(new Claim(ClaimTypes.Role, "CONSULTA_PR"));
+                    if(usuario.ModuloConsulta is "FISCALIA" or "AMBOS")
+                        identidad.AddClaim(new Claim(ClaimTypes.Role, "CONSULTA_FISCALIA"));
+                }
                 context.HttpContext.Items["Usuario"] = usuario;
             }
         };

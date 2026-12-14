@@ -27,6 +27,7 @@ public sealed class AccesoUsuario
 {
     public int Id { get; set; }
     public string Rol { get; set; } = "";
+    public string? ModuloConsulta { get; set; }
     public string? Institucion { get; set; }
     public string Ambito { get; set; } = "";
     public byte? Entidad { get; set; }
@@ -58,6 +59,7 @@ public sealed class UsuarioInfo
         }
         IdAcceso = acceso.Id;
         Rol = acceso.Rol;
+        ModuloConsulta = acceso.ModuloConsulta;
         Institucion = acceso.Institucion;
         Ambito = acceso.Ambito;
         Entidad = acceso.Entidad;
@@ -68,6 +70,7 @@ public sealed class UsuarioInfo
     public string Usuario { get; set; } = "";
     public string Nombre { get; set; } = "";
     public string Rol { get; set; } = "";
+    public string? ModuloConsulta { get; set; }
     public string? Institucion { get; set; }
     public string Ambito { get; set; } = "";
     public byte? Entidad { get; set; }

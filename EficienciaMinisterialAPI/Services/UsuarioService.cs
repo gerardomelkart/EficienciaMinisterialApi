@@ -94,6 +94,14 @@ public sealed class UsuarioService(UsuarioRepository repository, CatalogoReposit
         }
         foreach(var acceso in accesos)
         {
+            if(acceso.Rol == "CONSULTA")
+            {
+                if(acceso.ModuloConsulta is not ("PRIMER_RESPONDIENTE" or "FISCALIA" or "AMBOS")
+                    || (acceso.ModuloConsulta != "PRIMER_RESPONDIENTE" && acceso.Institucion != null))
+                    throw new ArgumentException("Seleccione el módulo de consulta. Solo Primer Respondiente admite una corporación.");
+            }
+            else if(acceso.ModuloConsulta != null)
+                throw new ArgumentException("El módulo de consulta solo aplica al perfil Consulta.");
             var perfil = perfiles.Find(p => p.Codigo == acceso.Rol);
             var ambito = ambitos.Find(a => a.Codigo == acceso.Ambito);
             if(perfil == null || ambito == null
@@ -105,7 +113,7 @@ public sealed class UsuarioService(UsuarioRepository repository, CatalogoReposit
                 throw new ArgumentException("Perfil o alcance inválido. Asigne una institución y una entidad cuando correspondan.");
             }
         }
-        if(accesos.Select(a => (a.Rol, a.Institucion, a.Ambito, a.Entidad)).Distinct().Count() != accesos.Count)
+        if(accesos.Select(a => (a.Rol, a.ModuloConsulta, a.Institucion, a.Ambito, a.Entidad)).Distinct().Count() != accesos.Count)
         {
             throw new ArgumentException("Hay asignaciones de acceso repetidas.");
         }
@@ -124,7 +132,7 @@ public sealed class UsuarioService(UsuarioRepository repository, CatalogoReposit
             {
                 throw new ArgumentException("La entidad no está activa en el catálogo.");
             }
-            var tipo = opciones.Perfiles.Single(p => p.Codigo == acceso.Rol).TipoInstitucion;
+            var tipo = acceso.Rol == "CONSULTA" ? "CORPORACION" : opciones.Perfiles.Single(p => p.Codigo == acceso.Rol).TipoInstitucion;
             if(acceso.Institucion != null && !await repository.InstitucionValidaAsync(acceso.Institucion, tipo))
             {
                 throw new ArgumentException("La institución no corresponde al perfil o no está activa.");

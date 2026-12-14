@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace EficienciaMinisterialAPI.Controllers;
 
-[ApiController, Authorize(Roles="FISCALIA,SUPER_USUARIO,CONSULTA"), Route("api/informes/completo")]
+[ApiController, Authorize(Roles="FISCALIA,SUPER_USUARIO,CONSULTA_FISCALIA"), Route("api/informes/completo")]
 public sealed class ReporteCompletoController(SqlConnectionFactory factory) : ControllerBase
 {
     private UsuarioInfo Usuario => (UsuarioInfo)HttpContext.Items["Usuario"]!;
@@ -35,7 +35,7 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
     }
 
     [HttpGet("tablero-presidencial/filtros")]
-    [Authorize(Roles = "SUPER_USUARIO,CONSULTA")]
+    [Authorize(Roles = "SUPER_USUARIO,CONSULTA_FISCALIA")]
     public async Task<IActionResult> FiltrosTablero()
     {
         await using var db = await factory.AbrirAsync();
@@ -45,7 +45,7 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
     }
 
     [HttpGet("tablero-presidencial")]
-    [Authorize(Roles = "SUPER_USUARIO,CONSULTA")]
+    [Authorize(Roles = "SUPER_USUARIO,CONSULTA_FISCALIA")]
     public async Task<IActionResult> DescargarTableroPresidencial(int? anio, int? mes, int? quincena, byte? entidad)
     {
         await using var db = await factory.AbrirAsync();

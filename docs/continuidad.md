@@ -70,3 +70,9 @@ Angular compiló con aviso de tamaño inicial (848.98 kB frente a 750 kB). El ej
 API sobre 1501131 y frontend a7254a0. Actualizar primero la API. Se reutilizan las columnas de la migración 007, sin SQL adicional. El superusuario puede asignar una contraseña temporal a otra cuenta al editarla. El restablecimiento queda en bitácora, invalida las sesiones y exige cambio al ingresar. La exención del superusuario aplica solo a credenciales iniciales de versión cero.
 
 Pasaron 60 verificaciones de reglas y una prueba local con cuenta ficticia en SQL Server 2022 que cubrió edición sin contraseña, confirmación distinta, restablecimiento, versión de credenciales y cambio definitivo. Angular compiló con aviso de tamaño. El ejecutor de pruebas mostró NU1903 para Microsoft.DotNet.ILCompiler 10.0.0. Pendiente de despliegue y prueba en QA.
+
+## Consulta por módulo · 14 de diciembre de 2026
+
+API sobre 6eab833. Aplicar primero el script 020 de BD 4063637 en Eficiencia Ministerial. Publicar la API y el frontend ac7279b y volver a iniciar sesión. Verificar los permisos migrados en QA. Las consultas sin institución se asignan a ambos módulos, las de corporación a Primer Respondiente y las de fiscalía a Fiscalía. Federal corresponde al alcance nacional, local requiere entidad. El reporte completo y el tablero presidencial se habilitan para consulta de Fiscalía y de ambos módulos. Detenciones y el informe de Primer Respondiente requieren consulta de Primer Respondiente o ambos.
+
+Pasaron 61 verificaciones y una prueba local en SQL Server con datos ficticios para migración repetida, alta, selección de acceso, historial, edición y listado. Angular compiló con aviso de tamaño inicial. Se probó el formulario en Chromium con respuestas simuladas y se revisó el ancho móvil. Sin despliegue en QA ni producción.
