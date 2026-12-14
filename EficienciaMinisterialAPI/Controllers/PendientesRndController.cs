@@ -4,6 +4,7 @@ using ClosedXML.Excel;
 using Dapper;
 using EficienciaMinisterialAPI.Data;
 using EficienciaMinisterialAPI.Models;
+using EficienciaMinisterialAPI.Repositories;
 using EficienciaMinisterialAPI.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -16,6 +17,8 @@ namespace EficienciaMinisterialAPI.Controllers;
 public sealed class PendientesRndController(SqlConnectionFactory factory, CruceRndService rnd, IMemoryCache cache, ILogger<PendientesRndController> logger) : ControllerBase
 {
     private UsuarioInfo Usuario => (UsuarioInfo)HttpContext.Items["Usuario"]!;
+    private bool PuedeUsarEntidad(byte entidad) => Usuario.Rol == "SUPER_USUARIO" || Usuario.Ambito == "NACIONAL"
+        || (Usuario.Ambito == "ESTATAL" && Usuario.Entidad == entidad);
     private const string Pendientes = """
         FROM primer_respondiente.registro r JOIN primer_respondiente.carga c ON c.id=r.id_carga
         JOIN catalogo.entidad e ON e.id=r.entidad
@@ -37,6 +40,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
 
     private const string Filas = Consulta + " " + Pendientes + " AND c.id=@id ORDER BY r.fila";
     private static readonly string[] Encabezados = ["Referencia", "Folio RND", "Nombre informado", "Fecha de detención", "Versión"];
+    private const string EncabezadoEntidad = "Entidad reportada";
 
     [HttpGet]
     public async Task<IActionResult> Listar()
@@ -55,7 +59,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
         using var libro = new XLWorkbook();
         var hoja = libro.AddWorksheet("Pendientes RND");
         hoja.Cell(1, 1).InsertData(new[] { Encabezados });
-        hoja.Cell(1, 6).Value = "Entidad reportada";
+        hoja.Cell(1, 6).Value = EncabezadoEntidad;
         for(var i = 0; i < filas.Count; i++)
         {
             var fila = filas[i];
@@ -71,7 +75,18 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
         hoja.Row(1).Style.Font.Bold = true;
         hoja.Columns(1, 4).Width = 26;
         hoja.Column(3).Width = 46;
-        hoja.Column(6).Width = 30;
+        hoja.Column(6).Width = 36;
+        var catalogo = await CatalogoRepository.EntidadesCapturaAsync(db, incluirAlias: false);
+        var opciones = catalogo.Where(e => PuedeUsarEntidad(e.Value)).Select(e => e.Key).ToList();
+        if(opciones.Count > 0)
+        {
+            var lista = libro.AddWorksheet("Entidades");
+            lista.Cell(1, 1).InsertData(opciones);
+            var validacion = hoja.Range(2, 6, filas.Count + 1, 6).CreateDataValidation();
+            validacion.List(lista.Range(1, 1, opciones.Count, 1), true);
+            validacion.ShowErrorMessage = false; // La API también admite los alias del catálogo.
+            lista.Hide();
+        }
         hoja.SheetView.FreezeRows(1);
         using var salida = new MemoryStream();
         libro.SaveAs(salida);
@@ -103,11 +118,17 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
             using var entrada = archivo.OpenReadStream();
             using var libro = new XLWorkbook(entrada);
             var hoja = libro.Worksheet("Pendientes RND");
-            if(!Encabezados.Select((encabezado, i) => hoja.Cell(1, i + 1).GetString() == encabezado).All(v => v))
+            // Solo las plantillas anteriores de cinco columnas conservan la entidad sin capturarla.
+            var conEntidad = hoja.LastColumnUsed()?.ColumnNumber() >= 6;
+            if(!Encabezados.Select((encabezado, i) => hoja.Cell(1, i + 1).GetString() == encabezado).All(v => v)
+                || (conEntidad && hoja.Cell(1, 6).GetString() != EncabezadoEntidad))
                 return BadRequest(new { mensaje = "Conserve los encabezados del Excel descargado." });
+            var catalogo = ExcelCargaService.NormalizarCatalogo(await CatalogoRepository.EntidadesCapturaAsync(db, incluirAlias: true));
             var pendientes = originales.ToDictionary(f => f.Id);
             foreach(var fila in hoja.RowsUsed().Where(f => f.RowNumber() > 1))
             {
+                if(fila.Cells(1, 6).Any(c => c.HasFormula))
+                    return BadRequest(new { mensaje = $"Use valores sin fórmulas en la fila {fila.RowNumber()} del Excel." });
                 if(!long.TryParse(fila.Cell(1).GetString(), out var referencia) ||
                     !pendientes.Remove(referencia, out var original) || fila.Cell(5).GetString() != original.Version)
                     return BadRequest(new { mensaje = "El Excel contiene referencias repetidas, ajenas o desactualizadas. Descargue la lista vigente." });
@@ -115,10 +136,18 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
                 if(ReglasCruceRnd.EsFaltaAdministrativa(folio))
                     return BadRequest(new { mensaje = $"La fila {fila.RowNumber()} contiene un folio de falta administrativa." });
                 var nombre = fila.Cell(3).GetString().Trim();
-                if(!fila.Cell(4).TryGetValue<DateTime>(out var fecha) ||
-                    folio.Length > 40 || nombre.Length > 300 || (folio.Length == 0 && nombre.Length == 0))
-                    return BadRequest(new { mensaje = $"Revise el folio, nombre y fecha en la fila {fila.RowNumber()} del Excel." });
-                correcciones.Add(original with { Folio = folio, Nombre = nombre, Fecha = fecha.Date });
+                if(folio.Length > 40 || nombre.Length > 300 || (folio.Length == 0 && nombre.Length == 0))
+                    return BadRequest(new { mensaje = $"Revise el folio y el nombre en la fila {fila.RowNumber()} del Excel." });
+                if(!ExcelCargaService.LeerFecha(fila.Cell(4), out var fecha))
+                    return BadRequest(new { mensaje = $"Capture la fecha de detención como fecha de Excel en la fila {fila.RowNumber()}." });
+                var reportada = conEntidad ? fila.Cell(6).GetString().Trim() : original.EntidadReportada;
+                var entidad = original.Entidad;
+                if(conEntidad && !catalogo.TryGetValue(ExcelCargaService.Normalizar(reportada), out entidad))
+                    return BadRequest(new { mensaje = $"La entidad de la fila {fila.RowNumber()} no está en el catálogo de captura." });
+                if(!PuedeUsarEntidad(entidad))
+                    return BadRequest(new { mensaje = $"La entidad de la fila {fila.RowNumber()} queda fuera del alcance de su acceso." });
+                correcciones.Add(original with { Folio = folio, Nombre = nombre, Fecha = fecha.Date,
+                    Entidad = entidad, EntidadReportada = reportada });
             }
             if(pendientes.Count != 0)
                 return BadRequest(new { mensaje = "El Excel debe contener exactamente todos los pendientes de esta entrega." });
@@ -167,7 +196,8 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
         }
         if(previsualizar)
         {
-            var entregas = await HistorialController.ObtenerAcuseAsync(factory, Usuario, id.ToString(), false);
+            var entidadesPendientes = correcciones.Select(c => (int)c.Entidad).Distinct().ToArray();
+            var entregas = await HistorialController.ObtenerAcuseAsync(factory, Usuario, id.ToString(), false, entidadesPendientes);
             var entrega = entregas.SingleOrDefault(e => e.Id.Equals(id.ToString(), StringComparison.OrdinalIgnoreCase) && e.Modulo == "Primer respondiente");
             if(entrega is null) return NotFound(new { mensaje = "No fue posible generar la vista previa del acuse para esta entrega." });
             var localizadosPrevios = resultado.Filas.Count;
@@ -204,6 +234,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
         cambios.Columns.Add("nombre", typeof(string));
         cambios.Columns.Add("corporacion", typeof(string));
         cambios.Columns.Add("fecha", typeof(DateTime));
+        cambios.Columns.Add("entidad", typeof(byte));
         cambios.Columns.Add("estado", typeof(string));
         var entidades = new HashSet<byte>();
         var localizados = 0;
@@ -221,7 +252,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
                     referenciasLocalizadasConOtraFecha.Add(fila.Id);
             }
             var estado = resultado.Estado(i + 1);
-            cambios.Rows.Add(fila.Id, fila.Folio, fila.Nombre, fila.Corporacion, fila.Fecha, estado);
+            cambios.Rows.Add(fila.Id, fila.Folio, fila.Nombre, fila.Corporacion, fila.Fecha, fila.Entidad, estado);
             crucesGuardados.Add((fila.Id, cruces));
             if(cruces.Count > 0)
             {
@@ -236,6 +267,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
                 nombre nvarchar(300) COLLATE DATABASE_DEFAULT NOT NULL,
                 corporacion varchar(20) COLLATE DATABASE_DEFAULT NOT NULL,
                 fecha date NOT NULL,
+                entidad tinyint NOT NULL,
                 estado varchar(20) NOT NULL
             );
             """, transaction: tx);
@@ -255,7 +287,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
         if(referenciaDuplicada is long referenciaEnConflicto)
             return Conflict(new { mensaje = $"La referencia {referenciaEnConflicto} coincide con un registro de otra quincena." });
         await db.ExecuteAsync($"""
-            SELECT r.id, r.folio_rnd,r.nombre_detenido,r.fecha_detencion,r.estado_cruce,
+            SELECT r.id, r.folio_rnd,r.nombre_detenido,r.fecha_detencion,r.entidad,r.estado_cruce,
                 CAST({DatosRelacionales.CoincidenciasRnd} AS nvarchar(max)) AS coincidencias
             INTO #OrigenFiscalia
             FROM primer_respondiente.registro r JOIN #CambiosRnd x ON x.id=r.id
@@ -263,7 +295,10 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
             """, transaction: tx);
         await db.ExecuteAsync("""
             UPDATE r SET folio_rnd_original=COALESCE(r.folio_rnd_original,r.folio_rnd),
-                folio_rnd=x.folio,nombre_detenido=x.nombre,fecha_detencion=x.fecha,estado_cruce=x.estado,
+                nombre_detenido_original=COALESCE(r.nombre_detenido_original,r.nombre_detenido),
+                fecha_detencion_original=COALESCE(r.fecha_detencion_original,r.fecha_detencion),
+                entidad_original=COALESCE(r.entidad_original,r.entidad),
+                folio_rnd=x.folio,nombre_detenido=x.nombre,fecha_detencion=x.fecha,entidad=x.entidad,estado_cruce=x.estado,
                 rnd_tabla=@Tabla,rnd_fecha_fuente=@FechaFuente,rnd_consultado_utc=SYSUTCDATETIME()
             FROM primer_respondiente.registro r JOIN #CambiosRnd x ON r.id=x.id;
             DELETE c FROM primer_respondiente.coincidencia_rnd c JOIN #CambiosRnd x ON c.registro=x.id;
@@ -276,9 +311,9 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
         await DatosRelacionales.InvalidarRespuestasFiscaliaAsync(db, tx, $"""
             SELECT r.id FROM primer_respondiente.registro r JOIN #OrigenFiscalia a ON a.id=r.id
             WHERE EXISTS (
-                SELECT r.folio_rnd,r.nombre_detenido,r.fecha_detencion,CASE WHEN r.estado_cruce='POR_REVISAR' THEN 'NO_LOCALIZADO' ELSE r.estado_cruce END,
+                SELECT r.folio_rnd,r.nombre_detenido,r.fecha_detencion,r.entidad,CASE WHEN r.estado_cruce='POR_REVISAR' THEN 'NO_LOCALIZADO' ELSE r.estado_cruce END,
                     CAST({DatosRelacionales.CoincidenciasRnd} AS nvarchar(max))
-                EXCEPT SELECT a.folio_rnd,a.nombre_detenido,a.fecha_detencion,CASE WHEN a.estado_cruce='POR_REVISAR' THEN 'NO_LOCALIZADO' ELSE a.estado_cruce END,a.coincidencias
+                EXCEPT SELECT a.folio_rnd,a.nombre_detenido,a.fecha_detencion,a.entidad,CASE WHEN a.estado_cruce='POR_REVISAR' THEN 'NO_LOCALIZADO' ELSE a.estado_cruce END,a.coincidencias
             )
             """, new { }, "CAMBIO_RND");
         await db.ExecuteAsync("DROP TABLE #OrigenFiscalia;", transaction: tx);

@@ -54,3 +54,13 @@ Por ajuste al paso 2 de la nota del 11 de diciembre, el nombre exacto requiere l
 Prueba local sobre SQL Server 2022 con datos ficticios y el esquema hasta 018. Pasaron 59 verificaciones de reglas, además de las pruebas con y sin índices, homónimos, faltas administrativas y confirmación de pendientes. En el escenario de 1,969 registros, los 422 pendientes se conservaron al reintentar y al editar un nombre que solo coincidía en otra entidad. Una nueva coincidencia en la entidad correcta dejó 421.
 
 Publicar solo la API. Sin SQL adicional. En QA verificar con una carga nueva y el mismo corte de RND. Las entregas confirmadas conservan sus resultados históricos.
+
+## Captura y correcciones de Pendientes RND · 14 de diciembre de 2026
+
+API sobre 70ae49d. Desplegar en este orden. Aplicar `scripts/019_datos_originales_pendientes_rnd.sql` de BD 0ae2bca en Eficiencia Ministerial con 018 instalado, actualizar la API y publicar el frontend c8ad099. Sin cambios en DBBridge. No se aplicó SQL en QA ni producción.
+
+El Excel de pendientes admite correcciones de folio, nombre, fecha y entidad de detención dentro del acceso seleccionado. La vista previa usa esos datos y la confirmación los guarda aun si la fila queda pendiente. El nombre, la fecha y la entidad de la carga inicial se conservan por separado de los datos vigentes y de la coincidencia RND. Para registros anteriores a 019 se conserva el valor disponible antes del primer reintento confirmado con la API nueva. No se reconstruyen ediciones anteriores.
+
+Pruebas locales con SQL Server 2022 y datos ficticios. Pasaron 60 verificaciones de reglas y las dos pruebas de integración, incluida la repetición de 019. De 1,969 registros quedaron 422 pendientes tras editar un nombre que solo coincidía en otra entidad. Al corregir la entidad quedaron 421 con advertencia por fecha. Con fecha coincidente se quitó la advertencia. Se comprobó la separación de valores después de tres confirmaciones, el acceso estatal, la plantilla de Fiscalía de destino, el reporte y la coincidencia de entidades y totales entre acuse previo y definitivo.
+
+Angular compiló con aviso de tamaño inicial (848.98 kB frente a 750 kB). El ejecutor de verificaciones de .NET notificó NU1903 para Microsoft.DotNet.ILCompiler 10.0.0. En QA repetir con el mismo corte de RND y verificar los permisos de la entidad de origen y de la corregida.

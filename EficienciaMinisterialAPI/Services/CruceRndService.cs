@@ -72,7 +72,7 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
         foreach(var fila in normal.EntidadesSinConfirmar)
         {
             if(!faltas.Filas.ContainsKey(fila))
-                resultado.Revisiones.TryAdd(fila, "Por revisar. El nombre coincide en RND, pero no se pudo confirmar la entidad de detención reportada. Verifica el folio.");
+                resultado.Revisiones.TryAdd(fila, "Por revisar. El nombre coincide en RND, pero no se pudo confirmar la entidad de detención reportada. Revisa la entidad y el folio.");
         }
         resultado.NombresConOtraFecha.UnionWith(fa.AvisosFa);
         return resultado with { TablaFa = faltas.Tabla, Administrativas = faltas.Filas };

@@ -98,10 +98,14 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
         datos.Columns.Add("entidad", typeof(byte));
         datos.Columns.Add("tipo_fuero", typeof(string));
         datos.Columns.Add("folio_rnd_original", typeof(string));
+        datos.Columns.Add("nombre_detenido_original", typeof(string));
+        datos.Columns.Add("fecha_detencion_original", typeof(DateTime));
+        datos.Columns.Add("entidad_original", typeof(byte));
         foreach(var registro in registros)
         {
             datos.Rows.Add(idCarga, registro.Fila, registro.Corporacion, registro.FolioRnd, registro.FechaDetencion,
-                registro.AutoridadPuesta, registro.NombreDetenido, registro.Entidad, registro.TipoFuero, registro.FolioRndOriginal);
+                registro.AutoridadPuesta, registro.NombreDetenido, registro.Entidad, registro.TipoFuero, registro.FolioRndOriginal,
+                registro.NombreDetenido, registro.FechaDetencion, registro.Entidad);
         }
         return datos;
     }

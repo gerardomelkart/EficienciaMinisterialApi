@@ -2,6 +2,7 @@ using Dapper;
 using System.Diagnostics;
 using EficienciaMinisterialAPI.Data;
 using EficienciaMinisterialAPI.Models;
+using Microsoft.Data.SqlClient;
 
 namespace EficienciaMinisterialAPI.Repositories;
 public sealed class CatalogoRepository(SqlConnectionFactory factory, ILogger<CatalogoRepository> logger)
@@ -24,13 +25,21 @@ public sealed class CatalogoRepository(SqlConnectionFactory factory, ILogger<Cat
         return (perfiles.ToList(), ambitos.ToList());
     }
 
+    internal static async Task<Dictionary<string, byte>> EntidadesCapturaAsync(SqlConnection db, bool incluirAlias)
+    {
+        var entidades = await db.QueryAsync<(string Valor, byte Codigo)>("""
+            SELECT nombre, id FROM catalogo.entidad WHERE activo = 1 AND permite_captura = 1
+            UNION SELECT a.valor, e.id FROM catalogo.entidad_alias a JOIN catalogo.entidad e ON e.id = a.id_entidad
+            WHERE @incluirAlias = 1 AND e.activo = 1 AND e.permite_captura = 1
+            ORDER BY nombre
+            """, new { incluirAlias });
+        return entidades.ToDictionary(e => e.Valor, e => e.Codigo);
+    }
+
     public async Task<CatalogoCaptura> ObtenerCapturaAsync()
     {
         await using var db = await factory.AbrirAsync();
-        var entidades = await db.QueryAsync<(string Valor, byte Codigo)>("""
-            SELECT nombre, id FROM catalogo.entidad WHERE activo = 1 AND permite_captura = 1
-            UNION SELECT a.valor, e.id FROM catalogo.entidad_alias a JOIN catalogo.entidad e ON e.id = a.id_entidad WHERE e.activo = 1 AND e.permite_captura = 1
-            """);
+        var entidades = await EntidadesCapturaAsync(db, incluirAlias: true);
         var corporaciones = await db.QueryAsync<(string Valor, string Codigo)>("""
             SELECT codigo, codigo FROM catalogo.institucion WHERE activo = 1 AND tipo = 'CORPORACION'
             UNION SELECT nombre, codigo FROM catalogo.institucion WHERE activo = 1 AND tipo = 'CORPORACION'
@@ -42,7 +51,7 @@ public sealed class CatalogoRepository(SqlConnectionFactory factory, ILogger<Cat
             """);
         return new CatalogoCaptura
         {
-            Entidades = entidades.ToDictionary(e => e.Valor, e => e.Codigo),
+            Entidades = entidades,
             Corporaciones = corporaciones.ToDictionary(e => e.Valor, e => e.Codigo),
             Fueros = fueros.ToDictionary(e => e.Valor, e => e.Codigo)
         };

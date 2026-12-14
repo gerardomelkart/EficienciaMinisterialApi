@@ -97,11 +97,15 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
         return resultado;
     }
 
+    internal static Dictionary<string, T> NormalizarCatalogo<T>(Dictionary<string, T> valores) => valores
+        .GroupBy(v => Normalizar(v.Key))
+        .ToDictionary(g => g.Key, g => g.Select(v => v.Value).Distinct().Single());
+
+    internal static bool LeerFecha(IXLCell celda, out DateTime fecha) =>
+        celda.TryGetValue(out fecha) && celda.DataType != XLDataType.Text;
+
     public static (List<RegistroCarga> Registros, List<ErrorFila> Errores, List<ErrorFila> Avisos) Leer(byte[] archivo, UsuarioInfo usuario, CatalogoCaptura catalogo, int maximoFilas)
     {
-        Dictionary<string, T> NormalizarCatalogo<T>(Dictionary<string, T> valores) => valores
-            .GroupBy(v => Normalizar(v.Key))
-            .ToDictionary(g => g.Key, g => g.Select(v => v.Value).Distinct().Single());
         var entidades = NormalizarCatalogo(catalogo.Entidades);
         var corporaciones = NormalizarCatalogo(catalogo.Corporaciones);
         var fueros = NormalizarCatalogo(catalogo.Fueros);
@@ -187,8 +191,7 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
             {
                 avisos.Add(new(fila, "FOLIO_RND", "Folio repetido dentro del archivo; se conservan todas las filas para el seguimiento por persona.", hoja.Cell(fila, 2).GetString()));
             }
-            var celdaFecha = hoja.Cell(fila, 3);
-            var fechaValida = celdaFecha.TryGetValue<DateTime>(out var fecha) && celdaFecha.DataType != XLDataType.Text;
+            var fechaValida = LeerFecha(hoja.Cell(fila, 3), out var fecha);
             if(!fechaValida)
             {
                 errores.Add(new(fila, "FECHA_DETENCION", "Debe ser una fecha de Excel, no texto."));

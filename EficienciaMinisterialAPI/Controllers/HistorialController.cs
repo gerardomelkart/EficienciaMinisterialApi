@@ -104,7 +104,8 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
             $"Acuse_{entregas[0].Inicio:yyyy-MM-dd}_al_{entregas[0].Fin:yyyy-MM-dd}.pdf");
     }
 
-    internal static async Task<List<Entrega>> ObtenerAcuseAsync(SqlConnectionFactory factory, UsuarioInfo usuario, string id, bool fiscalia)
+    internal static async Task<List<Entrega>> ObtenerAcuseAsync(SqlConnectionFactory factory, UsuarioInfo usuario, string id,
+        bool fiscalia, int[]? entidadesPendientes = null)
     {
         await using var db = await factory.AbrirAsync();
         var entregas = (await db.QueryAsync<Entrega>($"""
@@ -114,10 +115,15 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
         foreach(var entrega in entregas.Where(e => e.Modulo == "Primer respondiente"))
         {
             var entidades = await db.QueryAsync<string>("""
-                SELECT DISTINCT e.nombre FROM primer_respondiente.registro r
+                SELECT e.nombre FROM primer_respondiente.registro r
                 JOIN catalogo.entidad e ON e.id=r.entidad
-                WHERE r.id_carga=@Id AND (@Entidad IS NULL OR r.entidad=@Entidad) ORDER BY e.nombre;
-                """, new { Id = Guid.Parse(entrega.Id), Entidad = EntidadConsulta(usuario) });
+                WHERE r.id_carga=@Id AND (@Entidad IS NULL OR r.entidad=@Entidad)
+                  AND (@Previa=0 OR r.estado_cruce NOT IN ('NO_LOCALIZADO','POR_REVISAR'))
+                UNION
+                SELECT nombre FROM catalogo.entidad WHERE id IN @Pendientes AND (@Entidad IS NULL OR id=@Entidad)
+                ORDER BY nombre;
+                """, new { Id = Guid.Parse(entrega.Id), Entidad = EntidadConsulta(usuario),
+                    Previa = entidadesPendientes != null, Pendientes = entidadesPendientes ?? [] });
             entrega.Entidades = string.Join(", ", entidades);
         }
         return entregas;

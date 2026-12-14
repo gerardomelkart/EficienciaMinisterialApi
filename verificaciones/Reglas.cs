@@ -249,6 +249,22 @@ Probar("RND limita similitud a entidad, mes, año y 25 días inclusivos", () =>
     s.PorSimilitud([c with {Fecha=diaRnd.AddDays(25)}]);
     Ver(s.Localizados[1].Folio == "A", "Excluyó el día 25.");
 });
+Probar("RND vuelve a evaluar la fecha y la entidad corregidas sin sustituir la captura por el nombre fonético", () =>
+{
+    var candidata = new CandidatoRnd("A", "JESSICA VASQUEZ", new DateTime(2026,11,30), 31);
+    var captura = Solicitud(1, "Yesica Vázquez", new DateTime(2026,11,5), entidad: 23);
+    var inicial = new AsignacionRnd([captura], reglasRnd);
+    inicial.PorSimilitud([candidata]);
+    Ver(inicial.Localizados.Count == 0, "Aceptó una coincidencia fonética de otra entidad.");
+    var corregida = captura with { Registro = captura.Registro with { Entidad = 31 } };
+    var nuevo = new AsignacionRnd([corregida], reglasRnd);
+    nuevo.PorSimilitud([candidata with { Fecha = new DateTime(2026,10,31) }]);
+    Ver(nuevo.Localizados.Count == 0, "Aceptó una coincidencia de otro mes por ser cercana.");
+    nuevo.PorSimilitud([candidata]);
+    Ver(nuevo.Localizados[1] == new EnlaceRnd("A", ReglasCruceRnd.Fonetico, true)
+        && corregida.Registro.NombreDetenido == "Yesica Vázquez" && corregida.Registro.FechaDetencion.Day == 5,
+        "Falló el límite de 25 días o se sustituyeron los datos informados.");
+});
 Probar("RND resuelve filas independientemente del orden y respeta los folios ya asignados", () =>
 {
     var a = Solicitud(1,"Persona Garcia");
@@ -555,7 +571,7 @@ Probar("Lote conserva todas las filas, duplicados y campos", () =>
     var registros = Enumerable.Range(2, 2000).Select(f => new RegistroCarga(f, "SEDENA", "FOLIO REPETIDO", new DateTime(2026, 10, 5), "Autoridad de prueba", "Persona de prueba", 9, "FC")).ToList();
     registros.Add(new(2002, "SEDENA", "", new DateTime(2025, 6, 1), "", "Persona sin folio", 9, "", ""));
     using var datos = CargaRepository.PrepararRegistros(id, registros);
-    Ver(datos.Rows.Count == 2001 && datos.Columns.Count == 10, "Se perdieron filas o columnas");
+    Ver(datos.Rows.Count == 2001 && datos.Columns.Count == 13, "Se perdieron filas o columnas");
     for(var indice = 0; indice < registros.Count; indice++)
     {
         var fila = datos.Rows[indice];
@@ -565,6 +581,9 @@ Probar("Lote conserva todas las filas, duplicados y campos", () =>
             && (DateTime)fila["fecha_detencion"] == esperado.FechaDetencion && (string)fila["autoridad_puesta"] == esperado.AutoridadPuesta
             && (string)fila["nombre_detenido"] == esperado.NombreDetenido && (byte)fila["entidad"] == esperado.Entidad
             && (string)fila["tipo_fuero"] == esperado.TipoFuero
+            && (string)fila["nombre_detenido_original"] == esperado.NombreDetenido
+            && (DateTime)fila["fecha_detencion_original"] == esperado.FechaDetencion
+            && (byte)fila["entidad_original"] == esperado.Entidad
             && fila.Field<string?>("folio_rnd_original") == esperado.FolioRndOriginal, "Se alteró un campo en el lote");
     }
 });
