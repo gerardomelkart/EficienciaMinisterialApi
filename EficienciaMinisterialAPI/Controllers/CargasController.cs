@@ -94,9 +94,10 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
             }
             Usuario.Institucion = institucion;
         }
-        if(archivo.Length <= 0 || archivo.Length > limites.MaximoBytes || !Path.GetExtension(archivo.FileName).Equals(".xlsx", StringComparison.OrdinalIgnoreCase))
+        var extension = Path.GetExtension(archivo.FileName).ToLowerInvariant();
+        if(archivo.Length <= 0 || archivo.Length > limites.MaximoBytes || extension is not (".xlsx" or ".xlsm" or ".xls" or ".csv"))
         {
-            return BadRequest(new { mensaje = $"Seleccione un archivo .xlsx de hasta {limites.MaximoBytes:N0} bytes." });
+            return BadRequest(new { mensaje = $"Seleccione un archivo .xlsx, .xlsm, .xls o .csv de hasta {limites.MaximoBytes:N0} bytes." });
         }
         if(idPeriodo <= 0)
         {
@@ -111,26 +112,33 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
         using var memoria = new MemoryStream();
         await archivo.CopyToAsync(memoria);
         var bytes = memoria.ToArray();
-        try
+        if(extension is ".xlsx" or ".xlsm")
         {
-            using var zip = new ZipArchive(new MemoryStream(bytes));
-            if(zip.Entries.Count > limites.MaximoEntradasZip || zip.Entries.Sum(e => e.Length) > limites.MaximoDescomprimidoBytes)
+            try
             {
-                return BadRequest(new { mensaje = "El contenido descomprimido supera el límite técnico." });
+                using var zip = new ZipArchive(new MemoryStream(bytes));
+                if(zip.Entries.Count > limites.MaximoEntradasZip || zip.Entries.Sum(e => e.Length) > limites.MaximoDescomprimidoBytes)
+                {
+                    return BadRequest(new { mensaje = "El contenido descomprimido supera el límite técnico." });
+                }
             }
-        }
-        catch(InvalidDataException)
-        {
-            return BadRequest(new { mensaje = "El archivo no es un libro XLSX válido." });
+            catch(InvalidDataException)
+            {
+                return BadRequest(new { mensaje = "El archivo no es un libro de Excel válido." });
+            }
         }
         (List<RegistroCarga> Registros, List<ErrorFila> Errores, List<ErrorFila> Avisos) resultado;
         try
         {
-            resultado = await excel.LeerAsync(bytes, Usuario);
+            resultado = await excel.LeerAsync(bytes, Usuario, extension);
+        }
+        catch(ErrorFormatoCarga ex)
+        {
+            return BadRequest(new { mensaje = ex.Message });
         }
         catch(Exception ex) when(ex is InvalidDataException or FormatException or System.Xml.XmlException or ClosedXML.Excel.Exceptions.ClosedXMLException)
         {
-            return BadRequest(new { mensaje = "El libro está dañado, protegido o contiene valores que no se pueden leer." });
+            return BadRequest(new { mensaje = "El archivo está dañado, protegido o contiene valores que no se pueden leer." });
         }
         if(resultado.Errores.Count > 0)
         {

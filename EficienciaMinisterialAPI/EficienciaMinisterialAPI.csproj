@@ -15,6 +15,7 @@
     <PackageReference Include="Dapper" Version="2.1.100" />
     <PackageReference Include="BCrypt.Net-Next" Version="4.2.0" />
     <PackageReference Include="ClosedXML" Version="0.105.1" />
+    <PackageReference Include="NPOI" Version="2.7.6" />
     <PackageReference Include="Serilog.AspNetCore" Version="11.0.1" />
     <PackageReference Include="Serilog.Sinks.File" Version="8.0.0" />
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.1" />

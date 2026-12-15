@@ -87,12 +87,12 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
         return salida.ToArray();
     }
 
-    public async Task<(List<RegistroCarga> Registros, List<ErrorFila> Errores, List<ErrorFila> Avisos)> LeerAsync(byte[] archivo, UsuarioInfo usuario)
+    public async Task<(List<RegistroCarga> Registros, List<ErrorFila> Errores, List<ErrorFila> Avisos)> LeerAsync(byte[] archivo, UsuarioInfo usuario, string extension)
     {
         var reloj = Stopwatch.StartNew();
         var catalogo = await catalogos.ObtenerCapturaAsync();
         var catalogosMs = reloj.ElapsedMilliseconds;
-        var resultado = Leer(archivo, usuario, catalogo, limites.MaximoFilas);
+        var resultado = Leer(archivo, usuario, catalogo, limites.MaximoFilas, extension);
         logger.LogInformation("Validación Excel: catálogos {CatalogosMs} ms; lectura y reglas {LecturaMs} ms; registros válidos {Registros}; errores {Errores}; observaciones {Avisos}", catalogosMs, reloj.ElapsedMilliseconds - catalogosMs, resultado.Registros.Count, resultado.Errores.Count, resultado.Avisos.Count);
         return resultado;
     }
@@ -104,13 +104,18 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
     internal static bool LeerFecha(IXLCell celda, out DateTime fecha) =>
         celda.TryGetValue(out fecha) && celda.DataType != XLDataType.Text;
 
-    public static (List<RegistroCarga> Registros, List<ErrorFila> Errores, List<ErrorFila> Avisos) Leer(byte[] archivo, UsuarioInfo usuario, CatalogoCaptura catalogo, int maximoFilas)
+    public static (List<RegistroCarga> Registros, List<ErrorFila> Errores, List<ErrorFila> Avisos) Leer(byte[] archivo, UsuarioInfo usuario, CatalogoCaptura catalogo, int maximoFilas, string extension = ".xlsx")
     {
         var entidades = NormalizarCatalogo(catalogo.Entidades);
         var corporaciones = NormalizarCatalogo(catalogo.Corporaciones);
         var fueros = NormalizarCatalogo(catalogo.Fueros);
         using var stream = new MemoryStream(archivo);
-        using var libro = new XLWorkbook(stream);
+        using var libro = extension switch
+        {
+            ".xls" => LecturaDetenciones.DesdeXls(stream, maximoFilas),
+            ".csv" => LecturaDetenciones.DesdeCsv(archivo, maximoFilas),
+            _ => new XLWorkbook(stream)
+        };
         var hoja = libro.Worksheets.FirstOrDefault(h => h.Cell(1, 1).GetString().Trim() == "CORPORACION");
         List<RegistroCarga> registros = [];
         List<ErrorFila> errores = [];
@@ -149,7 +154,7 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
             var valores = Enumerable.Range(1, cantidadColumnas).Select(c => hoja.Cell(fila, c).GetString().Trim()).ToArray();
             for(var i = 0; i < cantidadColumnas; i++)
             {
-                if(hoja.Cell(fila, i + 1).HasFormula)
+                if(hoja.Cell(fila, i + 1).HasFormula || (extension == ".csv" && valores[i].StartsWith('=')))
                 {
                     errores.Add(new(fila, Encabezados[i], "Use valores, no fórmulas."));
                 }
@@ -165,7 +170,7 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
             }
             else if(corporacion != usuario.Institucion)
             {
-                errores.Add(new(fila, "CORPORACION", "La corporación del Excel no corresponde al acceso del usuario."));
+                errores.Add(new(fila, "CORPORACION", "La corporación del archivo no corresponde al acceso del usuario."));
             }
             if(string.IsNullOrWhiteSpace(valores[1]) && string.IsNullOrWhiteSpace(valores[4]))
             {
@@ -194,7 +199,7 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
             var fechaValida = LeerFecha(hoja.Cell(fila, 3), out var fecha);
             if(!fechaValida)
             {
-                errores.Add(new(fila, "FECHA_DETENCION", "Debe ser una fecha de Excel, no texto."));
+                errores.Add(new(fila, "FECHA_DETENCION", extension == ".csv" ? "Indique una fecha válida en formato dd/mm/aaaa o aaaa-mm-dd." : "Debe ser una fecha de Excel, no texto."));
             }
             var entidadValida = entidades.TryGetValue(Normalizar(valores[5]), out var entidad);
             if(!entidadValida)

@@ -76,3 +76,9 @@ Pasaron 60 verificaciones de reglas y una prueba local con cuenta ficticia en SQ
 API sobre 6eab833. Aplicar primero el script 020 de BD 4063637 en Eficiencia Ministerial. Publicar la API y el frontend ac7279b y volver a iniciar sesión. Verificar los permisos migrados en QA. Las consultas sin institución se asignan a ambos módulos, las de corporación a Primer Respondiente y las de fiscalía a Fiscalía. Federal corresponde al alcance nacional, local requiere entidad. El reporte completo y el tablero presidencial se habilitan para consulta de Fiscalía y de ambos módulos. Detenciones y el informe de Primer Respondiente requieren consulta de Primer Respondiente o ambos.
 
 Pasaron 61 verificaciones y una prueba local en SQL Server con datos ficticios para migración repetida, alta, selección de acceso, historial, edición y listado. Angular compiló con aviso de tamaño inicial. Se probó el formulario en Chromium con respuestas simuladas y se revisó el ancho móvil. Sin despliegue en QA ni producción.
+
+## 2026-12-15 · Formatos de Primer Respondiente
+
+API sobre f6cb923, frontend 98af784. La carga inicial admite XLSX, XLSM, XLS y CSV. CSV requiere las siete columnas de la plantilla, coma o punto y coma, UTF-8 o Windows-1252 y fecha día/mes/año o ISO. Las macros no se ejecutan. Pendientes RND y Fiscalía conservan sus formatos.
+
+Sin SQL ni cambios en DBBridge. Restaurar NuGet para NPOI y desplegar API y frontend juntos. Pruebas locales sintéticas con 65 verificaciones correctas y compilación Angular correcta con advertencia de tamaño. Pendiente comprobar selección, arrastre y confirmación en QA.

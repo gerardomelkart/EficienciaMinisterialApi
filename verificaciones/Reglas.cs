@@ -454,6 +454,63 @@ byte[] Libro(string folio, string nombre, string autoridad = "", string fuero = 
     using var m = new MemoryStream(); libro.SaveAs(m); return m.ToArray();
 }
 Probar("Nombre normalizado", () => Ver(ExcelCargaService.Normalizar("  José   PéREZ \t López ") == "JOSE PEREZ LOPEZ", "Acentos o espacios no normalizados"));
+Probar("CSV con acentos, separadores, fechas y comillas conserva los datos de la plantilla", () =>
+{
+    foreach(var sep in new[] { ",", ";" })
+    {
+        var texto = string.Join(sep, ExcelCargaService.Encabezados) + "\r\n" +
+            string.Join(sep, "SEDENA", "", sep == "," ? "5/10/2026" : "2026-10-05", "\"Fiscalía, sede; 2\"", "José Pérez", "CDMX", "");
+        var bytes = sep == "," ? System.Text.Encoding.UTF8.GetBytes("\uFEFF" + texto)
+            : System.Text.CodePagesEncodingProvider.Instance.GetEncoding(1252)!.GetBytes(texto);
+        var resultado = ExcelCargaService.Leer(bytes, usuario, catalogo, 10, ".csv");
+        Ver(resultado.Errores.Count == 0 && resultado.Registros.Single() ==
+            Leer(Libro("", "José Pérez", "Fiscalía, sede; 2"), usuario, catalogo).Registros.Single(), "El CSV difiere del Excel");
+    }
+});
+Probar("CSV rechaza fecha inexistente, fórmula, columnas desplazadas y exceso de filas", () =>
+{
+    var encabezado = string.Join(",", ExcelCargaService.Encabezados) + "\n";
+    var fila = "SEDENA,,31/02/2026,,=1+1,CDMX,\n";
+    var resultado = ExcelCargaService.Leer(System.Text.Encoding.UTF8.GetBytes(encabezado + fila), usuario, catalogo, 1, ".csv");
+    Ver(resultado.Errores.Any(e => e.Campo == "FECHA_DETENCION") && resultado.Errores.Any(e => e.Campo == "NOMBRE_DETENIDO"), "Validaciones omitidas");
+    foreach(var datos in new[] { fila + fila, "SEDENA,,01/01/2026" })
+    {
+        try { ExcelCargaService.Leer(System.Text.Encoding.UTF8.GetBytes(encabezado + datos), usuario, catalogo, 1, ".csv"); }
+        catch(FormatException) { continue; }
+        throw new Exception("CSV inválido aceptado");
+    }
+});
+Probar("XLS binario conserva la fecha y rechaza fórmulas", () =>
+{
+    using var libro = new NPOI.HSSF.UserModel.HSSFWorkbook();
+    var hoja = libro.CreateSheet("Datos");
+    var cabecera = hoja.CreateRow(0);
+    for(var i = 0; i < 7; i++) cabecera.CreateCell(i).SetCellValue(ExcelCargaService.Encabezados[i]);
+    var fila = hoja.CreateRow(1);
+    fila.CreateCell(0).SetCellValue("SEDENA");
+    fila.CreateCell(2).SetCellValue(new DateTime(2026, 10, 5));
+    fila.CreateCell(4).SetCellValue("José Pérez");
+    fila.CreateCell(5).SetCellValue("CDMX");
+    using var datos = new MemoryStream();
+    libro.Write(datos);
+    var resultado = ExcelCargaService.Leer(datos.ToArray(), usuario, catalogo, 10, ".xls");
+    Ver(resultado.Registros.Single() == Leer(Libro("", "José Pérez"), usuario, catalogo).Registros.Single(), "XLS distinto de XLSX");
+    fila.CreateCell(3).SetCellFormula("1+1");
+    using var formulas = new MemoryStream();
+    libro.Write(formulas);
+    try { ExcelCargaService.Leer(formulas.ToArray(), usuario, catalogo, 10, ".xls"); }
+    catch(FormatException) { return; }
+    throw new Exception("Fórmula aceptada");
+});
+Probar("XLSM admite la misma plantilla de detenciones", () =>
+{
+    using var datos = new MemoryStream();
+    datos.Write(Libro("", "José Pérez"));
+    datos.Position = 0;
+    using(var doc = DocumentFormat.OpenXml.Packaging.SpreadsheetDocument.Open(datos, true))
+        doc.ChangeDocumentType(DocumentFormat.OpenXml.SpreadsheetDocumentType.MacroEnabledWorkbook);
+    Ver(ExcelCargaService.Leer(datos.ToArray(), usuario, catalogo, 10, ".xlsm").Registros.Count == 1, "No leyó XLSM");
+});
 Probar("Sin folio con nombre y opcionales vacíos", () => Ver(Leer(Libro("", "José Pérez"), usuario, catalogo).Errores.Count == 0, "Campos opcionales rechazados"));
 Probar("Folio sin nombre", () => Ver(Leer(Libro("BC/FC/004/05102026/0068", ""), usuario, catalogo).Errores.Count == 0, "Folio válido rechazado"));
 Probar("Sin folio ni nombre se rechaza", () => Ver(Leer(Libro("", ""), usuario, catalogo).Errores.Any(e => e.Campo == "NOMBRE_DETENIDO"), "No se detectó identidad vacía"));
