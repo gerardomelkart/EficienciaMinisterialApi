@@ -482,24 +482,12 @@ Probar("CSV rechaza fecha inexistente, fórmula, columnas desplazadas y exceso d
 });
 Probar("XLS binario conserva la fecha y rechaza fórmulas", () =>
 {
-    using var libro = new NPOI.HSSF.UserModel.HSSFWorkbook();
-    var hoja = libro.CreateSheet("Datos");
-    var cabecera = hoja.CreateRow(0);
-    for(var i = 0; i < 7; i++) cabecera.CreateCell(i).SetCellValue(ExcelCargaService.Encabezados[i]);
-    var fila = hoja.CreateRow(1);
-    fila.CreateCell(0).SetCellValue("SEDENA");
-    fila.CreateCell(2).SetCellValue(new DateTime(2026, 10, 5));
-    fila.CreateCell(4).SetCellValue("José Pérez");
-    fila.CreateCell(5).SetCellValue("CDMX");
-    using var datos = new MemoryStream();
-    libro.Write(datos);
-    var resultado = ExcelCargaService.Leer(datos.ToArray(), usuario, catalogo, 10, ".xls");
+    static byte[] Ejemplo(string nombre, [System.Runtime.CompilerServices.CallerFilePath] string ruta = "") =>
+        File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(ruta)!, "ejemplos", nombre));
+    var resultado = ExcelCargaService.Leer(Ejemplo("normal.xls"), usuario, catalogo, 10, ".xls");
     Ver(resultado.Registros.Single() == Leer(Libro("", "José Pérez"), usuario, catalogo).Registros.Single(), "XLS distinto de XLSX");
-    fila.CreateCell(3).SetCellFormula("1+1");
-    using var formulas = new MemoryStream();
-    libro.Write(formulas);
-    try { ExcelCargaService.Leer(formulas.ToArray(), usuario, catalogo, 10, ".xls"); }
-    catch(FormatException) { return; }
+    try { ExcelCargaService.Leer(Ejemplo("formula.xls"), usuario, catalogo, 10, ".xls"); }
+    catch(FormatException ex) when(ex.Message.Contains("fórmulas")) { return; }
     throw new Exception("Fórmula aceptada");
 });
 Probar("XLSM admite la misma plantilla de detenciones", () =>

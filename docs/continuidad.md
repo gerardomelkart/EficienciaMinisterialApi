@@ -90,3 +90,9 @@ API sobre c8701c3, BD 1f9208a y frontend f582da9. Ejecutar scripts/021_aportacio
 Se suman registros al mismo folio con consentimiento explícito. Omitir con aviso los repetidos de la misma entrega y mantener el bloqueo de duplicados de otros periodos. Una reapertura autoriza sustituir toda la entrega. La ventana de captura, pendientes RND y reapertura comprende las quincenas iniciadas del año actual y anterior en México. Se conserva el histórico de consulta y de pendientes de Fiscalía.
 
 66 verificaciones correctas. SQL local con quincena de 2025 marcada cerrada, migración repetida, previa acumulada, consentimiento, conservación de ID y folio, omisión de repetidos, rechazo de vista obsoleta y doble confirmación, reposición completa. Compilación Angular correcta con advertencia de tamaño. Pendiente QA con archivos reales y seguimiento de Fiscalía.
+
+## 2026-12-15 · Publicación de la API para Linux
+
+Corrección sobre c00fc26. La actualización de NPOI e ImageSharp bloqueaba la publicación de QA. Sustituir el lector binario por ExcelDataReader y OpenMcdf. La lectura de XLS comprueba fórmulas en la hoja de captura e incluye Windows-1252. Los dos ejemplos sintéticos de verificaciones/ejemplos contienen datos ficticios y una fórmula de prueba en D2 del segundo libro.
+
+Verificación local con .NET 10, publicación Release linux-x64 autocontenida y 66 pruebas correctas. Sin cambios en SQL, frontend o DBBridge. Pendiente desplegar en QA.

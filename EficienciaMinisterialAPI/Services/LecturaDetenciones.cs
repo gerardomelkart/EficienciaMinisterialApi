@@ -2,8 +2,8 @@ using System.Globalization;
 using System.Text;
 using ClosedXML.Excel;
 using Microsoft.VisualBasic.FileIO;
-using NPOI.HSSF.UserModel;
-using NPOI.SS.UserModel;
+using ExcelDataReader;
+using OpenMcdf;
 
 namespace EficienciaMinisterialAPI.Services;
 
@@ -72,39 +72,46 @@ internal static class LecturaDetenciones
         var libro = new XLWorkbook();
         try
         {
-            using var origen = new HSSFWorkbook(stream);
-            for(var h = 0; h < origen.NumberOfSheets; h++)
+            using var contenedor = RootStorage.Open(stream, StorageModeFlags.LeaveOpen | StorageModeFlags.StrictValidation);
+            using var datos = contenedor.TryOpenStream("Workbook", out var principal) ? principal : contenedor.OpenStream("Book");
+            if(datos.Length > stream.Length) throw new InvalidDataException();
+            using var binario = new MemoryStream();
+            datos.CopyTo(binario);
+            binario.Position = 0;
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            using var origen = ExcelReaderFactory.CreateBinaryReader(binario, new ExcelReaderConfiguration
             {
-                var fuente = origen.GetSheetAt(h);
-                if(fuente.GetRow(0)?.GetCell(0)?.ToString()?.Trim() != "CORPORACION") continue;
+                SinglePassMode = true
+            });
+            var indice = -1;
+            do
+            {
+                indice++;
+                if(!origen.Read() || origen.FieldCount == 0 || origen.GetValue(0)?.ToString()?.Trim() != "CORPORACION") continue;
+                VerificarFormulas(datos, indice);
                 var hoja = libro.AddWorksheet("DETENCIONES");
-                for(var f = 0; f <= fuente.LastRowNum; f++)
+                var fila = 0;
+                do
                 {
-                    var fila = fuente.GetRow(f);
-                    if(fila == null) continue;
-                    for(var i = 0; i < Columnas; i++)
+                    fila++;
+                    for(var i = 0; i < Math.Min(origen.FieldCount, Columnas); i++)
                     {
-                        var dato = fila.GetCell(i);
-                        if(dato == null || dato.CellType == CellType.Blank) continue;
-                        var destino = hoja.Cell(f + 1, i + 1);
-                        if(f > maximo) throw new ErrorFormatoCarga($"Máximo de {maximo:N0} registros por archivo.");
-                        switch(dato.CellType)
+                        if(origen.GetCellError(i) != null) throw new ErrorFormatoCarga($"Fila {fila}, columna {i + 1}. Celda con error.");
+                        if(origen.IsDBNull(i)) continue;
+                        if(fila > maximo + 1) throw new ErrorFormatoCarga($"Máximo de {maximo:N0} registros por archivo.");
+                        var destino = hoja.Cell(fila, i + 1);
+                        destino.Value = origen.GetValue(i) switch
                         {
-                            case CellType.Formula:
-                                throw new ErrorFormatoCarga($"Fila {f + 1}, columna {i + 1}. Use valores, no fórmulas.");
-                            case CellType.Numeric:
-                                destino.Value = dato.NumericCellValue + (i == 2 && origen.IsDate1904() ? 1462 : 0);
-                                break;
-                            case CellType.String:
-                                destino.Value = dato.StringCellValue;
-                                break;
-                            default:
-                                throw new ErrorFormatoCarga($"Fila {f + 1}, columna {i + 1}. Tipo de celda no válido.");
-                        }
+                            DateTime fecha => fecha,
+                            double numero => numero,
+                            int entero => entero,
+                            string texto => texto,
+                            _ => throw new ErrorFormatoCarga($"Fila {fila}, columna {i + 1}. Tipo de celda no válido.")
+                        };
                     }
-                }
+                } while(origen.Read());
                 break;
-            }
+            } while(origen.NextResult());
             return libro;
         }
         catch(Exception ex) when(ex is not OutOfMemoryException)
@@ -113,5 +120,38 @@ internal static class LecturaDetenciones
             if(ex is ErrorFormatoCarga) throw;
             throw new InvalidDataException("No se pudo leer el archivo XLS.", ex);
         }
+    }
+
+    // ExcelDataReader entrega el valor calculado. Revisar los registros BIFF de la hoja
+    // seleccionada permite distinguir una fórmula de un valor capturado.
+    private static void VerificarFormulas(Stream datos, int indice)
+    {
+        datos.Position = 0;
+        using var lector = new BinaryReader(datos, Encoding.UTF8, leaveOpen: true);
+        var enHoja = false;
+        while(datos.Position + 4 <= datos.Length)
+        {
+            var tipo = lector.ReadUInt16();
+            var longitud = lector.ReadUInt16();
+            var siguiente = datos.Position + longitud;
+            if(siguiente > datos.Length) throw new InvalidDataException();
+            if(!enHoja && tipo == 0x0085 && indice-- == 0) // BOUNDSHEET
+            {
+                if(longitud < 4) throw new InvalidDataException();
+                datos.Position = lector.ReadUInt32();
+                enHoja = true;
+                continue;
+            }
+            if(enHoja && tipo == 0x000A) return; // EOF
+            if(enHoja && tipo is 0x0006 or 0x0206 or 0x0406) // FORMULA
+            {
+                if(longitud < 4) throw new InvalidDataException();
+                var fila = lector.ReadUInt16() + 1;
+                var columna = lector.ReadUInt16() + 1;
+                if(columna <= Columnas) throw new ErrorFormatoCarga($"Fila {fila}, columna {columna}. Use valores, no fórmulas.");
+            }
+            datos.Position = siguiente;
+        }
+        throw new InvalidDataException("No se pudo verificar la hoja XLS.");
     }
 }
