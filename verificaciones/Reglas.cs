@@ -659,6 +659,14 @@ Probar("Lote conserva todas las filas, duplicados y campos", () =>
             && fila.Field<string?>("folio_rnd_original") == esperado.FolioRndOriginal, "Se alteró un campo en el lote");
     }
 });
+Probar("Ampliación conserva el folio en la previa y requiere consentimiento separado", () =>
+{
+    var carga = new CargaInfo { Estado = "VALIDADA", Folio = "EM-PR-2026-500", TotalRegistros = 150,
+        PeriodoInicio = new(2026, 12, 1), PeriodoFin = new(2026, 12, 15), CreadoUtc = new(2026, 12, 3) };
+    var texto = System.Text.Encoding.Latin1.GetString(AcuseCargaService.Crear(carga, localizados: 125));
+    Ver(texto.Contains(carga.Folio) && texto.Contains("Total proyectado") && !texto.Contains("folio se asignar"), "Vista previa de ampliación incorrecta");
+    Ver(!new ConfirmarCargaRequest(Guid.NewGuid(), true).AceptaAgregar, "Aceptar pendientes no autoriza ampliar");
+});
 Probar("Acuse PDF previo y definitivo se generan en memoria", () =>
 {
     var carga = new CargaInfo { Id = Guid.NewGuid(), Institucion = "SSPC", Estado = "VALIDADA", NombreArchivo = "Prueba de carga.xlsx", PeriodoInicio = new DateTime(2026, 10, 1), PeriodoFin = new DateTime(2026, 10, 15), TotalRegistros = 1998, CreadoUtc = new DateTime(2026, 11, 9, 20, 0, 0) };

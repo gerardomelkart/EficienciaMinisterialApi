@@ -10,31 +10,33 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
 {
     private const string Columnas = "id, folio, institucion, nombre_archivo AS NombreArchivo, periodo_inicio AS PeriodoInicio, periodo_fin AS PeriodoFin, estado, total_registros AS TotalRegistros, creado_utc AS CreadoUtc, confirmado_utc AS ConfirmadoUtc";
 
-    public async Task<Guid> GuardarAsync(UsuarioInfo usuario, string nombre, string hash, int idPeriodo, List<RegistroCarga> registros, ResultadoCruceRnd? cruce = null)
+    public async Task<Guid> GuardarAsync(UsuarioInfo usuario, string nombre, string hash, int idPeriodo, List<RegistroCarga> registros, ResultadoCruceRnd? cruce = null, EntregaBase? anterior = null)
     {
         var reloj = Stopwatch.StartNew();
         await using var db = await factory.AbrirAsync();
         var conexionMs = reloj.ElapsedMilliseconds;
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync();
         var periodo = await db.QuerySingleOrDefaultAsync<PeriodoInfo>("""
-            SELECT id, inicio, fin FROM primer_respondiente.periodo WITH(HOLDLOCK)
-            WHERE id = @idPeriodo AND ((habilitado = 1 AND cerrado = 0) OR EXISTS(
-                SELECT 1 FROM primer_respondiente.carga a WHERE a.periodo_inicio=periodo.inicio AND a.periodo_fin=periodo.fin
-                AND a.institucion=@Institucion AND a.vigente=1 AND a.reabierta=1 AND a.estado='CONFIRMADA'))
-            """, new { idPeriodo, usuario.Institucion }, tx);
+            SELECT id, inicio, fin FROM primer_respondiente.periodo_operable WITH(HOLDLOCK) WHERE id=@idPeriodo
+            """, new { idPeriodo }, tx);
         if(periodo == null)
         {
-            throw new ArgumentException("El periodo no existe, está deshabilitado o ya fue cerrado. Actualice la lista.");
-        }
-        if(usuario.Rol != "SUPER_USUARIO" && await TieneEntregaAsync(db, tx, usuario.Institucion, periodo))
-        {
-            throw new ArgumentException("La corporación ya tiene una entrega confirmada para esta quincena. Actualice los periodos disponibles.");
+            throw new ArgumentException("Seleccione una quincena habilitada del año en curso o del anterior.");
         }
         var id = Guid.NewGuid();
         await db.ExecuteAsync("""
             INSERT primer_respondiente.carga(id, id_usuario, institucion, nombre_archivo, sha256, id_periodo, periodo_inicio, periodo_fin, estado, total_registros)
             VALUES(@id, @UsuarioId, @Institucion, @nombre, @hash, @idPeriodo, @inicio, @fin, 'VALIDADA', @total)
             """, new { id, UsuarioId = usuario.Id, usuario.Institucion, nombre, hash, idPeriodo, inicio = periodo.Inicio, fin = periodo.Fin, total = registros.Count }, tx);
+        if(anterior != null)
+        {
+            var vinculo = new DynamicParameters(new { id, anterior.Entrega, anterior.Total, anterior.Reabierta });
+            vinculo.Add("Consulta", anterior.Consulta, DbType.DateTime2);
+            await db.ExecuteAsync("""
+                INSERT primer_respondiente.aportacion(lote, entrega, total_anterior, ultima_consulta, reposicion)
+                VALUES(@id,@Entrega,@Total,@Consulta,@Reabierta)
+                """, vinculo, tx);
+        }
         var preparacionMs = reloj.ElapsedMilliseconds - conexionMs;
         using var datos = PrepararRegistros(id, registros);
         if(cruce != null)
@@ -74,15 +76,20 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
         return id;
     }
 
-    private static Task<bool> TieneEntregaAsync(SqlConnection db, SqlTransaction tx, string? institucion, PeriodoInfo periodo)
+    public sealed record EntregaBase(Guid Entrega, string Folio, int Total, bool Reabierta, DateTime? Consulta, bool Permitida);
+
+    private static Task<EntregaBase?> EntregaAsync(SqlConnection db, SqlTransaction tx, UsuarioInfo usuario, PeriodoInfo periodo, string? institucion)
     {
-        return db.ExecuteScalarAsync<bool>("""
-            SELECT CAST(CASE WHEN EXISTS(
-                SELECT 1 FROM primer_respondiente.carga
-                WHERE institucion = @institucion AND estado = 'CONFIRMADA' AND vigente = 1 AND reabierta=0
-                    AND (id_periodo = @Id OR (id_periodo IS NULL AND periodo_inicio = @Inicio AND periodo_fin = @Fin))
-            ) THEN 1 ELSE 0 END AS bit)
-            """, new { institucion, periodo.Id, periodo.Inicio, periodo.Fin }, tx);
+        return db.QuerySingleOrDefaultAsync<EntregaBase>("""
+            SELECT c.id Entrega, c.folio Folio, c.total_registros Total, c.reabierta Reabierta,
+                (SELECT MAX(rnd_consultado_utc) FROM primer_respondiente.registro WHERE id_carga=c.id) Consulta,
+                CONVERT(bit,CASE WHEN @Ambito='NACIONAL' OR (@Entidad IS NOT NULL AND NOT EXISTS(
+                    SELECT 1 FROM primer_respondiente.registro r WHERE r.id_carga=c.id AND r.entidad<>@Entidad))
+                    THEN 1 ELSE 0 END) Permitida
+            FROM primer_respondiente.carga c WITH(HOLDLOCK)
+            WHERE c.institucion=@institucion AND c.estado='CONFIRMADA' AND c.vigente=1
+                AND c.periodo_inicio=@Inicio AND c.periodo_fin=@Fin
+            """, new { institucion, periodo.Inicio, periodo.Fin, usuario.Ambito, usuario.Entidad }, tx);
     }
 
     public static DataTable PrepararRegistros(Guid idCarga, IReadOnlyList<RegistroCarga> registros)
@@ -127,12 +134,15 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
         return await db.QuerySingleOrDefaultAsync<CargaInfo>($"SELECT {Columnas} FROM primer_respondiente.carga c WHERE c.id = @id AND c.estado = 'CONFIRMADA' AND c.vigente=1 AND c.reabierta=0 AND {Filtro(usuario)}", new { id, usuario.Institucion, usuario.Ambito, usuario.Entidad });
     }
 
-    public async Task<List<ErrorFila>> ValidarDuplicadosAsync(int idPeriodo, IReadOnlyList<RegistroCarga> registros)
+    public async Task<(EntregaBase? Anterior, List<ErrorFila> Errores, List<ErrorFila> Omitidos)> RevisarAsync(UsuarioInfo usuario, int idPeriodo, IReadOnlyList<RegistroCarga> registros)
     {
         await using var db = await factory.AbrirAsync();
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync();
         var periodo = await db.QuerySingleOrDefaultAsync<PeriodoInfo>("SELECT id, inicio, fin FROM primer_respondiente.periodo WHERE id = @idPeriodo", new { idPeriodo }, tx);
         if(periodo == null) throw new ArgumentException("El periodo no existe.");
+        var anterior = await EntregaAsync(db, tx, usuario, periodo, usuario.Institucion);
+        if(anterior is { Permitida: false })
+            return (null, [new(0, "ENTREGA", "La entrega vigente queda fuera de su alcance. Consulte al enlace nacional.")], []);
         await db.ExecuteAsync("""
             SELECT TOP (0) fila, corporacion, folio_rnd, fecha_detencion, nombre_detenido
             INTO #nuevos FROM primer_respondiente.registro;
@@ -148,12 +158,15 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
             await copia.WriteToServerAsync(datos);
         }
         var errores = await ConsultarDuplicadosAsync(db, tx, "SELECT * FROM #nuevos", periodo, null);
+        List<ErrorFila> omitidos = anterior is { Reabierta: false }
+            ? await ConsultarDuplicadosAsync(db, tx, "SELECT * FROM #nuevos", periodo, null, anterior.Entrega)
+            : [];
         await db.ExecuteAsync("DROP TABLE #nuevos;", transaction: tx);
         await tx.CommitAsync();
-        return errores;
+        return (anterior, errores, omitidos);
     }
 
-    private static async Task<List<ErrorFila>> ConsultarDuplicadosAsync(SqlConnection db, SqlTransaction tx, string fuente, PeriodoInfo periodo, Guid? id)
+    private static async Task<List<ErrorFila>> ConsultarDuplicadosAsync(SqlConnection db, SqlTransaction tx, string fuente, PeriodoInfo periodo, Guid? id, Guid? misma = null)
     {
         // fuente es una consulta interna fija, nunca texto recibido del usuario.
         var duplicados = await db.QueryAsync<DuplicadoInfo>($"""
@@ -165,16 +178,22 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
                 FROM primer_respondiente.registro previo
                 JOIN primer_respondiente.carga c ON c.id = previo.id_carga
                 WHERE c.estado = 'CONFIRMADA' AND c.vigente = 1
-                    AND (c.id_periodo <> @IdPeriodo OR (c.id_periodo IS NULL AND (c.periodo_inicio <> @Inicio OR c.periodo_fin <> @Fin)))
-                    AND previo.corporacion = nuevo.corporacion AND previo.fecha_detencion = nuevo.fecha_detencion
+                    AND ((@misma IS NOT NULL AND c.id=@misma) OR (@misma IS NULL AND (c.periodo_inicio<>@Inicio OR c.periodo_fin<>@Fin)))
+                    AND previo.corporacion = nuevo.corporacion
+                    AND ((previo.fecha_detencion = nuevo.fecha_detencion
                     AND ((nuevo.folio_rnd <> '' AND previo.folio_rnd = nuevo.folio_rnd
                         AND (nuevo.nombre_detenido = '' OR previo.nombre_detenido = '' OR previo.nombre_detenido = nuevo.nombre_detenido))
-                        OR (nuevo.nombre_detenido <> '' AND previo.nombre_detenido = nuevo.nombre_detenido))
+                        OR (nuevo.nombre_detenido <> '' AND previo.nombre_detenido = nuevo.nombre_detenido)))
+                    OR (@misma IS NOT NULL AND previo.fecha_detencion_original=nuevo.fecha_detencion
+                        AND ((nuevo.nombre_detenido<>'' AND previo.nombre_detenido_original=nuevo.nombre_detenido)
+                            OR (nuevo.folio_rnd<>'' AND previo.folio_rnd_original=nuevo.folio_rnd
+                                AND (nuevo.nombre_detenido='' OR previo.nombre_detenido_original='')))))
                 ORDER BY c.confirmado_utc DESC, c.id
             ) anterior
             ORDER BY nuevo.fila;
-            """, new { IdPeriodo = periodo.Id, periodo.Inicio, periodo.Fin, id }, tx, commandTimeout: 180);
+            """, new { misma, periodo.Inicio, periodo.Fin, id }, tx, commandTimeout: 180);
         return duplicados.Select(d => new ErrorFila(d.Fila, "REGISTRO_DUPLICADO",
+            misma != null ? $"Ya existe en {d.FolioEntrega}. Se omite sin cambios. Para corregirlo solicite la reapertura de la quincena." :
             $"Información ya reportada en la entrega {d.FolioEntrega}, periodo {d.Inicio:dd/MM/yyyy} al {d.Fin:dd/MM/yyyy}. Corrija el archivo; no se permite reportarla nuevamente.",
             string.IsNullOrWhiteSpace(d.FolioRnd) ? d.Nombre : d.FolioRnd)).ToList();
     }
@@ -189,7 +208,7 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
         public string Nombre { get; set; } = "";
     }
 
-    public async Task<ResultadoConfirmacionCarga> ConfirmarAsync(UsuarioInfo usuario, Guid id, bool aceptaNoLocalizados = false)
+    public async Task<ResultadoConfirmacionCarga> ConfirmarAsync(UsuarioInfo usuario, Guid id, bool aceptaNoLocalizados = false, bool aceptaAgregar = false)
     {
         await using var db = await factory.AbrirAsync();
         await using var tx = (SqlTransaction)await db.BeginTransactionAsync();
@@ -203,7 +222,7 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
         if(bloqueoPeriodo < 0) return new(null, Mensaje: "Hay otra entrega en curso para esta quincena. Intente nuevamente.");
         var estado = await db.QuerySingleOrDefaultAsync<string>("""
             SELECT estado FROM primer_respondiente.carga WITH (UPDLOCK, HOLDLOCK)
-            WHERE id = @id AND id_usuario = @UsuarioId AND (@EsSuper = 1 OR institucion = @Institucion)
+            WHERE id = @id AND vigente=1 AND id_usuario = @UsuarioId AND (@EsSuper = 1 OR institucion = @Institucion)
             """, new { id, UsuarioId = usuario.Id, usuario.Institucion, EsSuper = usuario.Rol == "SUPER_USUARIO" }, tx);
         if(estado == null)
         {
@@ -221,16 +240,23 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
         if(estado == "VALIDADA")
         {
             var periodo = await db.QuerySingleAsync<PeriodoInfo>("SELECT id, inicio, fin FROM primer_respondiente.periodo WHERE id = @periodoId", new { periodoId }, tx);
-            if(usuario.Rol != "SUPER_USUARIO" && await TieneEntregaAsync(db, tx, usuario.Institucion, periodo))
-            {
-                return new(null, Mensaje: "La corporación ya tiene una entrega confirmada para esta quincena. No puede realizar otra carga inicial.");
-            }
             var bloqueoRnd = await db.ExecuteScalarAsync<int>("""
                 DECLARE @r int;
                 EXEC @r=sys.sp_getapplock @Resource=@recurso,@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=15000;
                 SELECT @r;
                 """, new { recurso = $"EM-FISCALIA-{periodo.Inicio:yyyyMMdd}-{periodo.Fin:yyyyMMdd}" }, tx);
             if(bloqueoRnd < 0) return new(null, Mensaje: "Hay otra confirmación en curso. Intente nuevamente.");
+            var institucion = await db.QuerySingleAsync<string>("SELECT institucion FROM primer_respondiente.carga WHERE id=@id", new { id }, tx);
+            var anterior = await EntregaAsync(db, tx, usuario, periodo, institucion);
+            var prevista = await db.QuerySingleOrDefaultAsync<(Guid Entrega, int Total, bool Reabierta, DateTime? Consulta)?>("""
+                SELECT entrega, total_anterior, reposicion, ultima_consulta
+                FROM primer_respondiente.aportacion WHERE lote=@id
+                """, new { id }, tx);
+            if(anterior?.Entrega != prevista?.Entrega || anterior?.Total != prevista?.Total
+                || anterior?.Reabierta != prevista?.Reabierta || anterior?.Consulta != prevista?.Consulta || anterior is { Permitida: false })
+                return new(null, Mensaje: "La entrega o su alcance cambió. Vuelva a validar el archivo antes de confirmar.");
+            if(anterior is { Reabierta: false } && !aceptaAgregar)
+                return new(null, Mensaje: "Confirme que desea agregar registros a la quincena ya cargada.");
             if(await DatosRelacionales.ConflictoDeFoliosAsync(db, tx, id, pendientes: false))
                 return new(null, Mensaje: "Un folio se asignó a otra detención después de la vista previa. Vuelva a validar el archivo.");
             var noLocalizados = await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM primer_respondiente.registro WHERE id_carga = @id AND estado_cruce <> 'LOCALIZADO'", new { id }, tx);
@@ -257,7 +283,7 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
                 SELECT CAST(CASE WHEN EXISTS(
                     SELECT 1 FROM primer_respondiente.carga original
                     JOIN primer_respondiente.carga nueva ON nueva.id = @id
-                    WHERE original.id <> nueva.id AND original.estado = 'CONFIRMADA'
+                    WHERE original.id <> nueva.id AND original.estado = 'CONFIRMADA' AND original.vigente=1 AND original.reabierta=0
                         AND original.institucion = nueva.institucion
                         AND original.id_periodo = nueva.id_periodo AND original.sha256 = nueva.sha256
                 ) THEN 1 ELSE 0 END AS bit)
@@ -268,13 +294,9 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
             }
             var habilitado = await db.ExecuteScalarAsync<bool>("""
                 SELECT CAST(CASE WHEN EXISTS(
-                    SELECT 1 FROM primer_respondiente.periodo p WITH(UPDLOCK, HOLDLOCK)
-                    JOIN primer_respondiente.carga c ON c.id_periodo = p.id
-                    WHERE c.id = @id AND ((p.habilitado = 1 AND p.cerrado = 0) OR EXISTS(
-                        SELECT 1 FROM primer_respondiente.carga a WHERE a.periodo_inicio=p.inicio AND a.periodo_fin=p.fin
-                        AND a.institucion=c.institucion AND a.estado='CONFIRMADA' AND a.vigente=1 AND a.reabierta=1))
+                    SELECT 1 FROM primer_respondiente.periodo_operable WITH(UPDLOCK,HOLDLOCK) WHERE id=@periodoId
                 ) THEN 1 ELSE 0 END AS bit)
-                """, new { id }, tx);
+                """, new { periodoId }, tx);
             if(!habilitado)
             {
                 return new(null, Mensaje: "El periodo no está habilitado. Vuelva a validar el archivo con un periodo disponible.");
@@ -285,27 +307,44 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
             {
                 return new(null, "La carga no puede continuar: contiene información ya reportada en otro periodo.", repetidos);
             }
-            await db.ExecuteAsync("""
-                UPDATE primer_respondiente.carga SET vigente = 0, reabierta=0
-                WHERE (id_periodo = @periodoId OR (id_periodo IS NULL AND periodo_inicio=@Inicio AND periodo_fin=@Fin)) AND institucion = (SELECT institucion FROM primer_respondiente.carga WHERE id = @id)
-                    AND estado = 'CONFIRMADA' AND vigente = 1 AND id <> @id;
-                UPDATE primer_respondiente.carga SET estado = 'CONFIRMADA', confirmado_utc = SYSUTCDATETIME(),
-                    folio = CONCAT('EM-PR-', YEAR(SYSUTCDATETIME()), '-', NEXT VALUE FOR primer_respondiente.folio_seq)
-                WHERE id = @id;
-                INSERT seguridad.bitacora(id_usuario, accion, id_carga) VALUES(@UsuarioId, 'CONFIRMAR_CARGA', @id);
-                IF @aceptaNoLocalizados = 1 INSERT seguridad.bitacora(id_usuario, accion, id_carga) VALUES(@UsuarioId, 'ACEPTAR_NO_LOCALIZADOS_RND', @id);
-                """, new { id, UsuarioId = usuario.Id, aceptaNoLocalizados, periodoId, periodo.Inicio, periodo.Fin }, tx);
+            if(anterior is { Reabierta: false })
+            {
+                var duplicados = await ConsultarDuplicadosAsync(db, tx,
+                    "SELECT * FROM primer_respondiente.registro WHERE id_carga = @id", periodo, id, anterior.Entrega);
+                if(duplicados.Count > 0)
+                    return new(null, "Hay registros ya entregados. Vuelva a validar el archivo.", duplicados);
+
+                // Mover únicamente el lote nuevo conserva las claves de registro, cruces y respuestas existentes.
+                await db.ExecuteAsync("""
+                    DECLARE @offsetFila int = (SELECT MAX(fila) FROM primer_respondiente.registro WHERE id_carga=@entrega);
+                    UPDATE primer_respondiente.registro SET id_carga=@entrega, fila=fila+@offsetFila WHERE id_carga=@id;
+                    DECLARE @nuevos int=@@ROWCOUNT;
+                    IF @nuevos=0 OR @nuevos<>(SELECT total_registros FROM primer_respondiente.carga WHERE id=@id)
+                        THROW 51022, 'El lote no está completo.', 1;
+                    UPDATE primer_respondiente.carga SET total_registros=total_registros+@nuevos, confirmado_utc=SYSUTCDATETIME()
+                    WHERE id=@entrega;
+                    UPDATE primer_respondiente.carga SET vigente=0 WHERE id=@id;
+                    UPDATE primer_respondiente.aportacion SET aplicada_utc=SYSUTCDATETIME(), desplazamiento=@offsetFila WHERE lote=@id;
+                    INSERT seguridad.bitacora(id_usuario,accion,id_carga) VALUES(@UsuarioId,'AGREGAR_REGISTROS',@id);
+                    IF @aceptaNoLocalizados=1 INSERT seguridad.bitacora(id_usuario,accion,id_carga) VALUES(@UsuarioId,'ACEPTAR_NO_LOCALIZADOS_RND',@id);
+                    """, new { id, anterior.Entrega, UsuarioId=usuario.Id, aceptaNoLocalizados }, tx);
+                id = anterior.Entrega;
+            }
+            else
+            {
+                await db.ExecuteAsync("""
+                    UPDATE primer_respondiente.carga SET vigente = 0, reabierta=0
+                    WHERE (id_periodo = @periodoId OR (id_periodo IS NULL AND periodo_inicio=@Inicio AND periodo_fin=@Fin)) AND institucion = (SELECT institucion FROM primer_respondiente.carga WHERE id = @id)
+                        AND estado = 'CONFIRMADA' AND vigente = 1 AND reabierta=1 AND id <> @id;
+                    UPDATE primer_respondiente.aportacion SET aplicada_utc=SYSUTCDATETIME() WHERE lote=@id;
+                    UPDATE primer_respondiente.carga SET estado = 'CONFIRMADA', confirmado_utc = SYSUTCDATETIME(),
+                        folio = CONCAT('EM-PR-', YEAR(SYSUTCDATETIME()), '-', NEXT VALUE FOR primer_respondiente.folio_seq)
+                    WHERE id = @id;
+                    INSERT seguridad.bitacora(id_usuario, accion, id_carga) VALUES(@UsuarioId, 'CONFIRMAR_CARGA', @id);
+                    IF @aceptaNoLocalizados = 1 INSERT seguridad.bitacora(id_usuario, accion, id_carga) VALUES(@UsuarioId, 'ACEPTAR_NO_LOCALIZADOS_RND', @id);
+                    """, new { id, UsuarioId = usuario.Id, aceptaNoLocalizados, periodoId, periodo.Inicio, periodo.Fin }, tx);
+            }
             await db.ExecuteAsync(DatosRelacionales.ActualizarDuplicadosRnd, transaction: tx);
-            await db.ExecuteAsync("""
-                UPDATE primer_respondiente.periodo SET cerrado = 1
-                WHERE id = @periodoId
-                    AND EXISTS(SELECT 1 FROM primer_respondiente.periodo_corporacion WHERE id_periodo = @periodoId)
-                    AND NOT EXISTS(
-                        SELECT 1 FROM primer_respondiente.periodo_corporacion esperada
-                        WHERE esperada.id_periodo = @periodoId AND NOT EXISTS(
-                            SELECT 1 FROM primer_respondiente.carga c WHERE c.id_periodo = @periodoId
-                                AND c.institucion = esperada.institucion AND c.estado = 'CONFIRMADA' AND c.vigente = 1));
-                """, new { periodoId }, tx);
         }
         var carga = await db.QuerySingleAsync<CargaInfo>($"SELECT {Columnas} FROM primer_respondiente.carga WHERE id = @id", new { id }, tx);
         await tx.CommitAsync();
@@ -319,18 +358,33 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
         await using var db = await factory.AbrirAsync();
         using var datos = await db.QueryMultipleAsync($"""
             SELECT {Columnas} FROM primer_respondiente.carga c WHERE c.id = @id AND {Filtro(usuario)}
-            AND ((c.estado = 'CONFIRMADA' AND c.vigente=1 AND c.reabierta=0) OR (c.estado = 'VALIDADA' AND c.id_usuario = @UsuarioId AND @PuedeCargar = 1));
-            SELECT u.usuario FROM primer_respondiente.carga c JOIN seguridad.usuario u ON u.id=c.id_usuario WHERE c.id=@id;
-            SELECT COUNT(*) FROM primer_respondiente.registro WHERE id_carga=@id AND estado_cruce='LOCALIZADO';
+            AND ((c.estado = 'CONFIRMADA' AND c.vigente=1 AND c.reabierta=0) OR (c.estado = 'VALIDADA' AND c.vigente=1 AND c.id_usuario = @UsuarioId AND @PuedeCargar = 1));
+            DECLARE @base uniqueidentifier;
+            SELECT @base=a.entrega FROM primer_respondiente.aportacion a
+            JOIN primer_respondiente.carga c ON c.id=a.entrega
+            WHERE a.lote=@id AND a.reposicion=0 AND a.aplicada_utc IS NULL AND c.vigente=1 AND c.reabierta=0
+                AND c.total_registros=a.total_anterior AND {Filtro(usuario)}
+                AND (a.ultima_consulta IS NULL OR a.ultima_consulta=(SELECT MAX(rnd_consultado_utc)
+                    FROM primer_respondiente.registro WHERE id_carga=a.entrega));
+            SELECT u.usuario, c.folio, c.total_registros FROM primer_respondiente.carga c
+            JOIN seguridad.usuario u ON u.id=c.id_usuario WHERE c.id=COALESCE(@base,@id);
+            SELECT COUNT(*) FROM primer_respondiente.registro WHERE id_carga IN (@id,@base) AND estado_cruce='LOCALIZADO';
             SELECT DISTINCT e.nombre FROM primer_respondiente.registro r
-                JOIN catalogo.entidad e ON e.id=r.entidad WHERE r.id_carga=@id ORDER BY e.nombre;
+                JOIN catalogo.entidad e ON e.id=r.entidad WHERE r.id_carga IN (@id,@base) ORDER BY e.nombre;
+            SELECT COUNT(*) FROM primer_respondiente.aportacion WHERE lote=@id AND reposicion=0;
             """, new { id, UsuarioId = usuario.Id, usuario.Institucion, usuario.Ambito, usuario.Entidad, PuedeCargar = usuario.Rol is "SUPER_USUARIO" or "PRIMER_RESPONDIENTE" });
         var carga = await datos.ReadSingleOrDefaultAsync<CargaInfo>();
         if(carga == null) return null;
-        var titular = await datos.ReadSingleAsync<string>();
+        var titular = await datos.ReadSingleAsync<(string Usuario, string? Folio, int Total)>();
         var localizados = await datos.ReadSingleAsync<int>();
         var entidades = await datos.ReadAsync<string>();
-        return new(carga, titular, string.Join(", ", entidades), localizados);
+        if(await datos.ReadSingleAsync<int>() > 0)
+        {
+            if(titular.Folio == null) return null;
+            carga.Folio = titular.Folio;
+            carga.TotalRegistros += titular.Total;
+        }
+        return new(carga, titular.Usuario, string.Join(", ", entidades), localizados);
     }
 
     public async Task<IEnumerable<RegistroDescarga>> RegistrosAsync(UsuarioInfo usuario, Guid id)

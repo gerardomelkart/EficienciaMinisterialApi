@@ -22,7 +22,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
     private const string Pendientes = """
         FROM primer_respondiente.registro r JOIN primer_respondiente.carga c ON c.id=r.id_carga
         JOIN catalogo.entidad e ON e.id=r.entidad
-        WHERE c.estado='CONFIRMADA' AND c.vigente=1 AND c.reabierta=0 AND r.estado_cruce IN ('NO_LOCALIZADO','POR_REVISAR')
+        WHERE c.estado='CONFIRMADA' AND c.vigente=1 AND c.reabierta=0 AND c.periodo_inicio IN (SELECT inicio FROM primer_respondiente.periodo_operable) AND r.estado_cruce IN ('NO_LOCALIZADO','POR_REVISAR')
         AND (@Rol='SUPER_USUARIO' OR (c.institucion=@Institucion
             AND (@Ambito='NACIONAL' OR (@Ambito='ESTATAL' AND r.entidad=@Entidad))))
         """;

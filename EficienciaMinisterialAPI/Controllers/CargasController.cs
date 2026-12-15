@@ -107,7 +107,7 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
         var periodo = periodosDisponibles.FirstOrDefault(p => p.Id == idPeriodo);
         if(periodo == null)
         {
-            return BadRequest(new { mensaje = "La quincena no está disponible o la corporación ya tiene una entrega confirmada. Actualice los periodos." });
+            return BadRequest(new { mensaje = "La quincena no está disponible. Actualice los periodos." });
         }
         using var memoria = new MemoryStream();
         await archivo.CopyToAsync(memoria);
@@ -149,7 +149,16 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
         {
             return BadRequest(new { mensaje = "El nombre del archivo es demasiado largo." });
         }
-        var duplicados = await cargas.ValidarDuplicadosAsync(idPeriodo, resultado.Registros);
+        var (anterior, duplicados, omitidos) = await cargas.RevisarAsync(Usuario, idPeriodo, resultado.Registros);
+        if(omitidos.Count > 0)
+        {
+            var filas = omitidos.Select(o => o.Fila).ToHashSet();
+            resultado.Registros.RemoveAll(r => filas.Contains(r.Fila));
+            resultado.Avisos.RemoveAll(a => filas.Contains(a.Fila));
+            resultado.Avisos.AddRange(omitidos);
+            if(resultado.Registros.Count == 0)
+                duplicados.Add(new(0, "ENTREGA", "Todos los registros ya se entregaron. No hay datos nuevos que agregar."));
+        }
         if(duplicados.Count > 0)
         {
             return Ok(new { valido = false, idCarga = (Guid?)null, totalRegistros = resultado.Registros.Count,
@@ -168,6 +177,8 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
             ? error with { Cruce = Detalle(error.Fila).Cruce } : error;
         object Respuesta(bool valido, Guid? idCarga) => new
         {
+            ampliacion = anterior is { Reabierta: false } ? new { anterior.Folio, anterior.Total, omitidos = omitidos.Count } : null,
+            reposicion = anterior?.Reabierta == true,
             valido, idCarga, totalRegistros = resultado.Registros.Count,
             errores = resultado.Errores.Select(ConDetalle).ToArray(),
             avisos = resultado.Avisos.Select(ConDetalle).ToArray(),
@@ -211,7 +222,7 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
                 resultado.Avisos.Add(new(registro.Fila, "RND", "El RND tiene varias personas o detenciones para este registro; se conservan las coincidencias para seguimiento.", registro.FolioRnd));
             }
         }
-        var id = await cargas.GuardarAsync(Usuario, nombre, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)), idPeriodo, resultado.Registros, cruce);
+        var id = await cargas.GuardarAsync(Usuario, nombre, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)), idPeriodo, resultado.Registros, cruce, anterior);
         return Ok(Respuesta(true, id));
     }
 
@@ -219,7 +230,7 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
     [HttpPost("cargas/confirmar")]
     public async Task<IActionResult> Confirmar(ConfirmarCargaRequest request)
     {
-        var resultado = await cargas.ConfirmarAsync(Usuario, request.IdCarga, request.AceptaNoLocalizados);
+        var resultado = await cargas.ConfirmarAsync(Usuario, request.IdCarga, request.AceptaNoLocalizados, request.AceptaAgregar);
         if(resultado.Mensaje != null)
         {
             return Conflict(new { codigo = "VALIDACION_ENTREGA", mensaje = resultado.Mensaje, errores = resultado.Errores ?? [] });

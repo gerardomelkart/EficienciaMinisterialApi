@@ -36,7 +36,7 @@ public sealed class AcuseCargaService
             Alcance = carga.Institucion,
             Localizados = localizados,
             Entidades = entidades
-        }], previo: carga.Estado != "CONFIRMADA");
+        }], previo: carga.Estado != "CONFIRMADA", ampliacion: carga.Folio != null);
     }
 
     public static byte[] CrearFiscalia(PlantillaFiscaliaService.Entrega entrega, bool previo = false)
@@ -73,7 +73,7 @@ public sealed class AcuseCargaService
         return doc.Generar();
     }
 
-    public static byte[] CrearPorPeriodo(IReadOnlyList<Controllers.HistorialController.Entrega> entregas, bool previo = false, bool actualizacion = false)
+    public static byte[] CrearPorPeriodo(IReadOnlyList<Controllers.HistorialController.Entrega> entregas, bool previo = false, bool actualizacion = false, bool ampliacion = false)
     {
         var primera = entregas[0];
         var doc = new AcuseCargaService { previo = previo };
@@ -83,7 +83,9 @@ public sealed class AcuseCargaService
         doc.y = 650;
         doc.Parrafo($"Usuario: {primera.Usuario}", 12, 18);
         doc.Parrafo($"Quincena: {primera.Inicio:dd/MM/yyyy} al {primera.Fin:dd/MM/yyyy}", 12, 18);
-        doc.Parrafo(actualizacion ? "Totales proyectados. La actualización de pendientes aún no se ha confirmado."
+        doc.Parrafo(previo && ampliacion
+            ? "Total proyectado de la quincena. Los registros nuevos se agregarán al confirmar."
+            : actualizacion ? "Totales proyectados. La actualización de pendientes aún no se ha confirmado."
             : previo ? "Entrega pendiente de confirmación. El folio se asignará al confirmar."
             : "Los totales corresponden a las entregas vigentes al momento de generar este acuse.", 10, 15);
         foreach(var grupo in entregas.GroupBy(e => e.Modulo))

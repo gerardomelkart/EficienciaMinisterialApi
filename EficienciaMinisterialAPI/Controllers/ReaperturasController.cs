@@ -16,7 +16,7 @@ public sealed class ReaperturasController(SqlConnectionFactory factory) : Contro
         await using var db = await factory.AbrirAsync();
         return Ok(await db.QueryAsync("""
             SELECT 'Primer respondiente' modulo,c.folio,i.nombre alcance,c.periodo_inicio inicio,c.periodo_fin fin,c.reabierta
-            FROM primer_respondiente.carga c JOIN catalogo.institucion i ON i.codigo=c.institucion WHERE c.estado='CONFIRMADA' AND c.vigente=1
+            FROM primer_respondiente.carga c JOIN catalogo.institucion i ON i.codigo=c.institucion WHERE c.estado='CONFIRMADA' AND c.vigente=1 AND c.periodo_inicio IN (SELECT inicio FROM primer_respondiente.periodo_operable)
             ORDER BY inicio DESC, alcance, folio
             """));
     }
@@ -26,10 +26,10 @@ public sealed class ReaperturasController(SqlConnectionFactory factory) : Contro
     {
         await using var db = await factory.AbrirAsync();
         using var lector = await db.QueryMultipleAsync("""
-            SELECT YEAR(periodo_inicio) anio FROM primer_respondiente.carga WHERE estado='CONFIRMADA' AND vigente=1 ORDER BY anio DESC;
+            SELECT DISTINCT YEAR(periodo_inicio) anio FROM primer_respondiente.carga WHERE estado='CONFIRMADA' AND vigente=1 AND periodo_inicio IN (SELECT inicio FROM primer_respondiente.periodo_operable) ORDER BY anio DESC;
             SELECT id,nombre FROM catalogo.entidad WHERE id BETWEEN 1 AND 32 ORDER BY nombre;
             SELECT DISTINCT i.codigo,i.nombre FROM catalogo.institucion i JOIN primer_respondiente.carga c
-            ON c.institucion=i.codigo WHERE c.estado='CONFIRMADA' AND c.vigente=1 ORDER BY i.nombre;
+            ON c.institucion=i.codigo WHERE c.estado='CONFIRMADA' AND c.vigente=1 AND c.periodo_inicio IN (SELECT inicio FROM primer_respondiente.periodo_operable) ORDER BY i.nombre;
             """);
         return Ok(new { anios = await lector.ReadAsync<int>(), entidades = await lector.ReadAsync(), corporaciones = await lector.ReadAsync() });
     }
@@ -50,7 +50,7 @@ public sealed class ReaperturasController(SqlConnectionFactory factory) : Contro
             SELECT modulo,folio,alcance,inicio,fin,reabierta INTO #filtradas FROM (
                 SELECT N'Primer respondiente' modulo,c.folio,i.nombre alcance,c.periodo_inicio inicio,c.periodo_fin fin,c.reabierta
                 FROM primer_respondiente.carga c JOIN catalogo.institucion i ON i.codigo=c.institucion
-                WHERE c.estado='CONFIRMADA' AND c.vigente=1 AND (@corporacion IS NULL OR c.institucion=@corporacion)
+                WHERE c.estado='CONFIRMADA' AND c.vigente=1 AND c.periodo_inicio IN (SELECT inicio FROM primer_respondiente.periodo_operable) AND (@corporacion IS NULL OR c.institucion=@corporacion)
                 AND (@entidad IS NULL OR EXISTS(SELECT 1 FROM primer_respondiente.registro r WHERE r.id_carga=c.id AND r.entidad=@entidad))
             ) entregas WHERE (@anio IS NULL OR YEAR(inicio)=@anio) AND (@mes IS NULL OR MONTH(inicio)=@mes)
                 AND (@quincena IS NULL OR CASE WHEN DAY(inicio)<=15 THEN 1 ELSE 2 END=@quincena) OPTION(RECOMPILE);
@@ -95,7 +95,7 @@ public sealed class ReaperturasController(SqlConnectionFactory factory) : Contro
         var usuario = (UsuarioInfo)HttpContext.Items["Usuario"]!;
         var periodo = await db.QuerySingleOrDefaultAsync<PeriodoInfo>("""
             SELECT periodo_inicio Inicio, periodo_fin Fin FROM primer_respondiente.carga
-            WHERE folio=@folio AND estado='CONFIRMADA' AND vigente=1;
+            WHERE folio=@folio AND estado='CONFIRMADA' AND vigente=1 AND periodo_inicio IN (SELECT inicio FROM primer_respondiente.periodo_operable);
             """, new { folio }, tx);
         if(periodo == null) return NotFound();
         var bloqueo = await db.ExecuteScalarAsync<int>("""
@@ -106,7 +106,7 @@ public sealed class ReaperturasController(SqlConnectionFactory factory) : Contro
         if(bloqueo < 0) return Conflict(new { mensaje="Hay una operación en curso. Intente nuevamente." });
         if(await db.ExecuteAsync("""
             UPDATE primer_respondiente.carga SET reabierta=1
-            WHERE folio=@folio AND estado='CONFIRMADA' AND vigente=1 AND reabierta=0;
+            WHERE folio=@folio AND estado='CONFIRMADA' AND vigente=1 AND periodo_inicio IN (SELECT inicio FROM primer_respondiente.periodo_operable) AND reabierta=0;
             """,new { folio },tx)!=1)
             return Conflict(new { mensaje="La entrega ya fue reabierta o dejó de estar vigente. Actualice el listado." });
         await DatosRelacionales.InvalidarRespuestasFiscaliaAsync(db, tx, """

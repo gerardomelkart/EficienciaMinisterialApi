@@ -82,3 +82,11 @@ Pasaron 61 verificaciones y una prueba local en SQL Server con datos ficticios p
 API sobre f6cb923, frontend 98af784. La carga inicial admite XLSX, XLSM, XLS y CSV. CSV requiere las siete columnas de la plantilla, coma o punto y coma, UTF-8 o Windows-1252 y fecha día/mes/año o ISO. Las macros no se ejecutan. Pendientes RND y Fiscalía conservan sus formatos.
 
 Sin SQL ni cambios en DBBridge. Restaurar NuGet para NPOI y desplegar API y frontend juntos. Pruebas locales sintéticas con 65 verificaciones correctas y compilación Angular correcta con advertencia de tamaño. Pendiente comprobar selección, arrastre y confirmación en QA.
+
+## 2026-12-15 · Aportaciones de Primer Respondiente
+
+API sobre c8701c3, BD 1f9208a y frontend f582da9. Ejecutar scripts/021_aportaciones_quincenales.sql después de 020 antes de desplegar. Solo aplicado a SQL Server local aislado con datos sintéticos. No se cambió DBBridge.
+
+Se suman registros al mismo folio con consentimiento explícito. Omitir con aviso los repetidos de la misma entrega y mantener el bloqueo de duplicados de otros periodos. Una reapertura autoriza sustituir toda la entrega. La ventana de captura, pendientes RND y reapertura comprende las quincenas iniciadas del año actual y anterior en México. Se conserva el histórico de consulta y de pendientes de Fiscalía.
+
+66 verificaciones correctas. SQL local con quincena de 2025 marcada cerrada, migración repetida, previa acumulada, consentimiento, conservación de ID y folio, omisión de repetidos, rechazo de vista obsoleta y doble confirmación, reposición completa. Compilación Angular correcta con advertencia de tamaño. Pendiente QA con archivos reales y seguimiento de Fiscalía.

@@ -32,7 +32,7 @@ public sealed class AccesoUsuario
     public string Ambito { get; set; } = "";
     public byte? Entidad { get; set; }
 }
-public sealed record ConfirmarCargaRequest(Guid IdCarga, bool AceptaNoLocalizados = false);
+public sealed record ConfirmarCargaRequest(Guid IdCarga, bool AceptaNoLocalizados = false, bool AceptaAgregar = false);
 public sealed record ErrorFila(int Fila, string Campo, string Mensaje, string? Valor = null, string? Cruce = null);
 public sealed record RegistroCarga(int Fila, string Corporacion, string FolioRnd, DateTime FechaDetencion,
                                     string AutoridadPuesta, string NombreDetenido, byte Entidad, string TipoFuero, string? FolioRndOriginal = null);
