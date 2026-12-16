@@ -32,7 +32,7 @@ public static class PrevioCargaExcel
         foreach(var i in new[] { 5, 11 }) hoja.Column(i).Style.DateFormat.Format = "dd/mm/yyyy";
         hoja.Range(3,12,filas.Count+2,columnas.Length).Style.Alignment.WrapText = true;
         hoja.Range(2,1,filas.Count+2,columnas.Length).SetAutoFilter();
-        hoja.SheetView.Freeze(2,2);
+        hoja.SheetView.FreezeRows(2);
         using var salida = new MemoryStream();
         libro.SaveAs(salida);
         return salida.ToArray();

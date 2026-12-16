@@ -102,3 +102,5 @@ Verificación local con .NET 10, publicación Release linux-x64 autocontenida y 
 API sobre b4f1e5f y frontend 50756b5. Sin migración adicional sobre 021. El Excel se genera en memoria con los cruces de la validación y distingue filas nuevas y confirmadas. Descartar requiere una acción expresa del titular. Elimina registros y cruces del borrador, conserva metadatos inactivos y bitácora. Volver a resultados permite continuar revisando.
 
 67 pruebas locales correctas y comprobaciones en SQL Server aislado con datos ficticios para carga inicial, ampliación, cruce, permisos, descarte y protección de confirmadas. Angular compiló con aviso de tamaño. Pendiente verificación en QA.
+
+API sobre 95c0e0a. El Excel previo de Primer Respondiente solo inmoviliza las dos filas de encabezado. Origen y Fila se desplazan con las demás columnas. Pasaron 67 pruebas locales. Sin cambios de SQL ni frontend. Pendiente verificar en QA.

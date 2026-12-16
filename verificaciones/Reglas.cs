@@ -463,6 +463,7 @@ Probar("Excel previo conserva las filas sin cruce y separa el dato informado de 
     var json = System.Text.Json.JsonSerializer.Serialize(new[] { cruce, cruce with { Folio = "Segundo" } });
     using var libro = new XLWorkbook(new MemoryStream(PrevioCargaExcel.Crear([fila, fila with { Origen="Confirmado", Estado="LOCALIZADO", Coincidencias=json }])));
     var hoja = libro.Worksheet(1);
+    Ver(hoja.SheetView.SplitColumn == 0 && hoja.SheetView.SplitRow == 2, "El previo debe fijar solo los encabezados");
     Ver(hoja.Cell(1,1).GetString().Contains("PREVIO") && hoja.LastRowUsed()!.RowNumber()==4, "Identificación o total incorrectos");
     Ver(hoja.Cell(3,4).GetString()=="Original" && hoja.Cell(3,13).IsEmpty(), "Se perdió el pendiente");
     Ver(hoja.Cell(4,13).GetString().Replace("\r","")=="Encontrado\nSegundo" && hoja.Cell(4,1).GetString()=="Confirmado", "Cruces incompletos");
