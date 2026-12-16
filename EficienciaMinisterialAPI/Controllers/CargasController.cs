@@ -238,6 +238,21 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
         return resultado.Carga == null ? NotFound() : Ok(resultado.Carga);
     }
 
+    [HttpGet("cargas/{id:guid}/previo-excel")]
+    public async Task<IActionResult> PrevioExcel(Guid id)
+    {
+        Response.Headers.CacheControl = "no-store";
+        var filas = await cargas.PrevioAsync(Usuario, id);
+        if(filas.Count == 0) return NotFound();
+        if(filas.Count > XLHelper.MaxRowNumber - 2) return BadRequest(new { mensaje="La quincena supera el límite de Excel." });
+        return File(PrevioCargaExcel.Crear(filas), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            $"PREVIO_PrimerRespondiente_RND_{filas[0].Inicio:dd-MM-yyyy}_al_{filas[0].Fin:dd-MM-yyyy}.xlsx");
+    }
+
+    [HttpPost("cargas/{id:guid}/descartar")]
+    public async Task<IActionResult> Descartar(Guid id) =>
+        await cargas.DescartarAsync(Usuario, id) ? NoContent() : NotFound();
+
     [HttpGet("cargas")]
     public async Task<IActionResult> Listar() => Ok(await cargas.ListarAsync(Usuario));
 

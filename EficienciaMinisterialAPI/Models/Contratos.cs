@@ -106,3 +106,7 @@ public sealed record ResultadoConfirmacionCarga(CargaInfo? Carga, string? Mensaj
 public sealed record ResultadoEliminarUsuario(bool Eliminado, string Mensaje, bool NoExiste = false);
 
 public sealed record ResultadoReactivarUsuario(bool Reactivado, string Mensaje, bool NoExiste = false);
+
+public sealed record FilaPrevio(DateTime Inicio, DateTime Fin, string Corporacion, string Origen,
+    int Fila, string Folio, DateTime Fecha, string Autoridad, string Nombre, string Entidad, string Fuero,
+    string Estado, DateTime? Fuente, string? Coincidencias);

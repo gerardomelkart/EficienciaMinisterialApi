@@ -454,6 +454,19 @@ byte[] Libro(string folio, string nombre, string autoridad = "", string fuero = 
     using var m = new MemoryStream(); libro.SaveAs(m); return m.ToArray();
 }
 Probar("Nombre normalizado", () => Ver(ExcelCargaService.Normalizar("  José   PéREZ \t López ") == "JOSE PEREZ LOPEZ", "Acentos o espacios no normalizados"));
+Probar("Excel previo conserva las filas sin cruce y separa el dato informado de las coincidencias", () =>
+{
+    var fecha = new DateTime(2026, 10, 1);
+    var fila = new FilaPrevio(fecha, fecha.AddDays(14), "GN", "Nuevo", 55, "Original", fecha,
+        "Autoridad", "Persona", "Entidad", "FF", "NO_LOCALIZADO", fecha, null);
+    var cruce = new CoincidenciaRnd("Encontrado", "001", "002", null, "Persona RND", "", fecha, "Entidad", "", "FF", "NOMBRE");
+    var json = System.Text.Json.JsonSerializer.Serialize(new[] { cruce, cruce with { Folio = "Segundo" } });
+    using var libro = new XLWorkbook(new MemoryStream(PrevioCargaExcel.Crear([fila, fila with { Origen="Confirmado", Estado="LOCALIZADO", Coincidencias=json }])));
+    var hoja = libro.Worksheet(1);
+    Ver(hoja.Cell(1,1).GetString().Contains("PREVIO") && hoja.LastRowUsed()!.RowNumber()==4, "Identificación o total incorrectos");
+    Ver(hoja.Cell(3,4).GetString()=="Original" && hoja.Cell(3,13).IsEmpty(), "Se perdió el pendiente");
+    Ver(hoja.Cell(4,13).GetString().Replace("\r","")=="Encontrado\nSegundo" && hoja.Cell(4,1).GetString()=="Confirmado", "Cruces incompletos");
+});
 Probar("CSV con acentos, separadores, fechas y comillas conserva los datos de la plantilla", () =>
 {
     foreach(var sep in new[] { ",", ";" })

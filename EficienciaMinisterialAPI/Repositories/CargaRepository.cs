@@ -351,6 +351,60 @@ public sealed class CargaRepository(SqlConnectionFactory factory, ILogger<CargaR
         return new(carga);
     }
 
+    private static string Borrador(UsuarioInfo usuario) => $"""
+        c.id=@id AND c.id_usuario=@UsuarioId AND c.estado='VALIDADA' AND c.vigente=1
+        AND (@Super=1 OR c.institucion=@Institucion) AND {Filtro(usuario)}
+        """;
+
+    private static object AccesoBorrador(UsuarioInfo usuario, Guid id) =>
+        new { id, UsuarioId=usuario.Id, Super=usuario.Rol=="SUPER_USUARIO", usuario.Institucion, usuario.Ambito, usuario.Entidad };
+
+    public async Task<List<FilaPrevio>> PrevioAsync(UsuarioInfo usuario, Guid id)
+    {
+        await using var db = await factory.AbrirAsync();
+        return (await db.QueryAsync<FilaPrevio>($"""
+            SELECT c.periodo_inicio Inicio, c.periodo_fin Fin, i.nombre Corporacion,
+                CASE WHEN r.id_carga=c.id THEN N'Nuevo' ELSE N'Confirmado' END Origen,
+                r.fila Fila, r.folio_rnd Folio, r.fecha_detencion Fecha, r.autoridad_puesta Autoridad,
+                r.nombre_detenido Nombre, e.nombre Entidad, COALESCE(f.nombre,r.tipo_fuero,'') Fuero,
+                r.estado_cruce Estado, r.rnd_fecha_fuente Fuente, {DatosRelacionales.CoincidenciasRnd} Coincidencias
+            FROM primer_respondiente.carga c WITH(HOLDLOCK)
+            LEFT JOIN primer_respondiente.aportacion a ON a.lote=c.id
+            LEFT JOIN primer_respondiente.carga b WITH(HOLDLOCK) ON b.id=a.entrega
+                AND b.institucion=c.institucion AND b.estado='CONFIRMADA' AND b.vigente=1
+                AND b.reabierta=a.reposicion AND b.total_registros=a.total_anterior
+            JOIN primer_respondiente.registro r ON r.id_carga=c.id OR (a.reposicion=0 AND r.id_carga=b.id)
+            JOIN catalogo.institucion i ON i.codigo=c.institucion
+            JOIN catalogo.entidad e ON e.id=r.entidad
+            LEFT JOIN catalogo.fuero f ON f.codigo=r.tipo_fuero
+            WHERE {Borrador(usuario)}
+              AND (a.lote IS NULL OR (b.id IS NOT NULL AND a.aplicada_utc IS NULL
+                AND (a.ultima_consulta IS NULL OR a.ultima_consulta=(SELECT MAX(rnd_consultado_utc) FROM primer_respondiente.registro WHERE id_carga=b.id))
+                AND (@Super=1 OR @Ambito='NACIONAL' OR (@Entidad IS NOT NULL AND NOT EXISTS(
+                    SELECT 1 FROM primer_respondiente.registro x WHERE x.id_carga=b.id AND x.entidad<>@Entidad)))))
+            ORDER BY CASE WHEN r.id_carga=c.id THEN 1 ELSE 0 END, r.fila
+            """, AccesoBorrador(usuario,id), commandTimeout:180)).AsList();
+    }
+
+    public async Task<bool> DescartarAsync(UsuarioInfo usuario, Guid id)
+    {
+        await using var db = await factory.AbrirAsync();
+        await using var tx = await db.BeginTransactionAsync();
+        var descartada = await db.ExecuteScalarAsync<bool>($"""
+            UPDATE c SET vigente=0 FROM primer_respondiente.carga c WITH(UPDLOCK)
+            WHERE {Borrador(usuario)};
+            IF @@ROWCOUNT=0 BEGIN SELECT 0; RETURN; END;
+            DELETE m FROM primer_respondiente.coincidencia_rnd m
+                JOIN primer_respondiente.registro r ON r.id=m.registro WHERE r.id_carga=@id;
+            DELETE FROM primer_respondiente.registro WHERE id_carga=@id;
+            DELETE FROM primer_respondiente.aportacion WHERE lote=@id AND aplicada_utc IS NULL;
+            INSERT seguridad.bitacora(id_usuario,accion,id_carga) VALUES(@UsuarioId,'DESCARTAR_CARGA',@id);
+            SELECT 1;
+            """, AccesoBorrador(usuario,id), tx, commandTimeout:180);
+        await tx.CommitAsync();
+        return descartada;
+    }
+
     public sealed record DatosAcuse(CargaInfo Carga, string Usuario, string Entidades, int Localizados);
 
     public async Task<DatosAcuse?> ObtenerParaAcuseAsync(UsuarioInfo usuario, Guid id)

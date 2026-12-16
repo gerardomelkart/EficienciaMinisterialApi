@@ -96,3 +96,9 @@ Se suman registros al mismo folio con consentimiento explícito. Omitir con avis
 Corrección sobre c00fc26. La actualización de NPOI e ImageSharp bloqueaba la publicación de QA. Sustituir el lector binario por ExcelDataReader y OpenMcdf. La lectura de XLS comprueba fórmulas en la hoja de captura e incluye Windows-1252. Los dos ejemplos sintéticos de verificaciones/ejemplos contienen datos ficticios y una fórmula de prueba en D2 del segundo libro.
 
 Verificación local con .NET 10, publicación Release linux-x64 autocontenida y 66 pruebas correctas. Sin cambios en SQL, frontend o DBBridge. Pendiente desplegar en QA.
+
+## 2026-12-16 · Excel previo de Primer Respondiente
+
+API sobre b4f1e5f y frontend 50756b5. Sin migración adicional sobre 021. El Excel se genera en memoria con los cruces de la validación y distingue filas nuevas y confirmadas. Descartar requiere una acción expresa del titular. Elimina registros y cruces del borrador, conserva metadatos inactivos y bitácora. Volver a resultados permite continuar revisando.
+
+67 pruebas locales correctas y comprobaciones en SQL Server aislado con datos ficticios para carga inicial, ampliación, cruce, permisos, descarte y protección de confirmadas. Angular compiló con aviso de tamaño. Pendiente verificación en QA.
