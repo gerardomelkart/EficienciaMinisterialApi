@@ -122,3 +122,9 @@ Sobre API 8930ec4, las consultas de RND y RND_FA se agrupan por trimestre. Cada 
 En SQL Server local con datos ficticios, el tiempo hasta el previo pasó de 140.515 a 23.104 segundos para 66 267 filas en 36 quincenas. La comparación fila por fila coincidió también en otra prueba de 660 filas con 36 coincidencias fonéticas. Pasaron 73 pruebas con dotnet run --file verificaciones/Reglas.cs. Falta medir con fuentes reales en QA.
 
 Publicar únicamente la API después de confirmar o descartar los previos activos en memoria. Se mantienen frontend 64b7c48, BD 0718652 y script 022, sin migración adicional ni cambios en DBBridge. Sin despliegue en QA ni producción.
+
+## 2026-12-18 · Detalle de la carga histórica
+
+API sobre e14ec68, frontend 1a87a76 y BD 000c0c4. Aplicar scripts/023_equivalencias_entidades.sql después de 022. El catálogo de equivalencias es compartido por las cargas que permiten alias. El detalle paginado y los libros se generan desde el previo de su titular. Las referencias de la plantilla se generan en el previo y se guardan al confirmar. Descartar la plantilla si se descarta el previo.
+
+Pruebas locales con 74 reglas, publicación Linux x64, SQL Server aislado con repetición del script 023, 66 267 filas ficticias, descargas y vínculo de corrección. Angular compiló con advertencia de tamaño inicial. En Chromium se probaron tarjetas, paginación, filtro de corporación y descargas con API simulada. Sin despliegue en QA o producción. Antes de reiniciar resolver los previos en memoria. En QA validar los totales tras aplicar los alias y subir una corrección después de confirmar.

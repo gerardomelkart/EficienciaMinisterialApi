@@ -74,14 +74,25 @@ public static class HistoricoExcel
             if(sinDato.Contains(ReglasCruceRnd.Nombre(nombre)) || celdas[4].DataType == XLDataType.Error) nombre = "";
             bool largo = original.Folio.Length > 40 || folio.Length > 40 || nombre.Length > 300 || original.Autoridad.Length > 500;
             var motivos = new List<string>();
-            if(institucion == null) motivos.Add("Revise la corporación.");
-            if(fecha == null) motivos.Add("Capture la fecha de detención como fecha de Excel.");
-            else if(fecha > hoy) motivos.Add("La fecha de detención es futura.");
-            else if(periodo == null) motivos.Add("La fecha de detención no corresponde a una quincena habilitada.");
-            if(entidad == 0) motivos.Add("Falta la entidad de detención o no figura en el catálogo.");
-            if(folio.Length == 0 && nombre.Length == 0) motivos.Add("Falta el folio o el nombre.");
-            if(fuero.Length == 0 && !string.IsNullOrWhiteSpace(original.Fuero)) motivos.Add("Fuero fuera de catálogo.");
-            if(largo) motivos.Add("Se excede la longitud de folio, autoridad o nombre.");
+            var campos = new SortedSet<int>();
+            void Avisar(int columna, string mensaje)
+            {
+                campos.Add(columna);
+                motivos.Add(mensaje);
+            }
+            if(institucion == null) Avisar(0, "Revise la corporación.");
+            if(fecha == null) Avisar(2, "Capture la fecha de detención como fecha de Excel.");
+            else if(fecha > hoy) Avisar(2, "La fecha de detención es futura.");
+            else if(periodo == null) Avisar(2, "La fecha de detención no corresponde a una quincena habilitada.");
+            if(entidad == 0) Avisar(5, string.IsNullOrWhiteSpace(original.Entidad) ? "Falta la entidad de detención." : "La entidad no figura en el catálogo ni en sus equivalencias.");
+            if(folio.Length == 0 && nombre.Length == 0) Avisar(1, "Falta el folio o el nombre.");
+            if(fuero.Length == 0 && !string.IsNullOrWhiteSpace(original.Fuero)) Avisar(6, "Fuero fuera de catálogo.");
+            if(folio.Length == 0 && nombre.Length == 0) campos.Add(4);
+            if(original.Folio.Length > 40 || folio.Length > 40) Avisar(1,"El folio supera 40 caracteres.");
+            if(nombre.Length > 300) Avisar(4,"El nombre supera 300 caracteres.");
+            if(original.Autoridad.Length > 500) Avisar(3,"La autoridad supera 500 caracteres.");
+            for(int j = 0; j < 7; j++)
+                if(celdas[j].DataType == XLDataType.Error) campos.Add(j);
             if(celdas.Any(c => c.DataType == XLDataType.Error)) motivos.Add("Hay celdas con error de Excel.");
 
             // Sin fecha o territorio sólo se admite consultar el folio como referencia.
@@ -94,6 +105,8 @@ public static class HistoricoExcel
             {
                 Institucion = institucion, Periodo = periodo, Registro = consulta
             };
+            foreach(int j in campos)
+                fila.Campos.Add((Encabezados[j], j == 2 && fecha.HasValue ? dia.ToString("dd/MM/yyyy") : valores[j]));
             if(motivos.Count > 0) fila.Marcar("INCOMPLETA",string.Join(" ",motivos));
             if(ReglasCruceRnd.EsFaltaAdministrativa(folio)) fila.Marcar("EXCLUIDA","Folio de falta administrativa.");
             filas.Add(fila);
@@ -128,6 +141,41 @@ public static class HistoricoExcel
         hoja.Row(1).Height = 24;
         hoja.SheetView.FreezeRows(1);
         hoja.RangeUsed()!.SetAutoFilter();
+    }
+
+    public sealed record DetalleFila(int Fila,string Corporacion,int? Anio,string Categoria,string Campo,string Valor,string Detalle,string Cruce);
+
+    public static DetalleFila Detallar(FilaHistorica f)
+    {
+        var o = f.Original;
+        string campo = f.Campos.Count > 0 ? string.Join(" · ", f.Campos.Select(c => c.Campo))
+            : f.Resultado == "DUPLICADA" ? "Registro" : f.Resultado == "INCOMPLETA" ? "Quincena"
+            : string.IsNullOrWhiteSpace(o.Folio) ? Encabezados[4] : Encabezados[1];
+        string valor = f.Campos.Count > 0 ? string.Join(" · ", f.Campos.Select(c => string.IsNullOrWhiteSpace(c.Valor) ? "(vacío)" : c.Valor))
+            : f.Resultado == "INCOMPLETA" ? o.Fecha?.ToString("dd/MM/yyyy") ?? o.FechaOriginal
+            : string.IsNullOrWhiteSpace(o.Folio) ? o.Nombre : o.Folio;
+        string detalle = f.Detalle.Length > 0 ? f.Detalle : f.EstadoCruce == "LOCALIZADO"
+            ? "Coincidencia localizada." : "Sin coincidencia admisible. Revisar en Pendientes RND.";
+        var c = f.Coincidencia;
+        string cruce = c == null ? f.EstadoCruce ?? "Sin consulta"
+            : $"{f.EstadoCruce} · {c.Metodo} · {c.Folio} · {c.NombrePr} · {c.FechaDetencion:dd/MM/yyyy} · {c.Entidad}";
+        return new(f.Fila, f.Institucion ?? o.Corporacion, f.Periodo?.Inicio.Year,
+            f.Categoria, campo, valor, detalle, cruce);
+    }
+
+    public static byte[] Advertencias(IEnumerable<FilaHistorica> filas)
+    {
+        using var libro = new XLWorkbook();
+        var hoja = libro.AddWorksheet("Advertencias");
+        hoja.Cell(1,1).InsertData(new[] {new[]{"Fila","Corporación","Año","Categoría","Campo","Valor en el archivo","Detalle","Resultado del cruce"}});
+        hoja.Cell(2,1).InsertData(filas.Where(f => f.TieneAviso).Select(Detallar));
+        hoja.Columns(1,8).Width = 23;
+        hoja.Columns(5,6).Width = 40;
+        hoja.Columns(7,8).Width = 75;
+        Encabezado(hoja,8);
+        using var salida = new MemoryStream();
+        libro.SaveAs(salida);
+        return salida.ToArray();
     }
 
     public static byte[] Exportar(PrevioHistorico previo)

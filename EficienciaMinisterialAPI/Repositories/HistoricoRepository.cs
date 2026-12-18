@@ -238,6 +238,7 @@ public sealed class HistoricoRepository(SqlConnectionFactory factory)
         var pendientes = (await db.QueryAsync<Guid>("SELECT f.referencia " + Pendientes,transaction:tx)).ToHashSet();
         using var datos = new DataTable();
         datos.Columns.Add("lote",typeof(Guid));
+        datos.Columns.Add("referencia",typeof(Guid));
         datos.Columns.Add("fila",typeof(int));
         datos.Columns.Add("corrige",typeof(Guid));
         datos.Columns.Add("huella",typeof(byte[]));
@@ -255,7 +256,7 @@ public sealed class HistoricoRepository(SqlConnectionFactory factory)
                 var o = f.Original;
                 if(o.Corrige is Guid referencia && !pendientes.Contains(referencia))
                     throw new ConflictoHistorico("Cambiaron las correcciones pendientes. Vuelva a validar.");
-                datos.Rows.Add(previo.Id,f.Fila,f.Corrige,f.Huella,o.Fecha,f.Periodo?.Id,
+                datos.Rows.Add(previo.Id,f.Referencia,f.Fila,f.Corrige,f.Huella,o.Fecha,f.Periodo?.Id,
                     f.Resultado == "INTEGRADA" ? ids[f.Fila] : null,o.Corporacion,o.Folio,o.FechaOriginal,o.Autoridad,o.Nombre,
                     o.Entidad,o.Fuero,f.Institucion,f.Resultado,f.Detalle,f.Fuente,f.FuenteFa,f.EstadoCruce,
                     f.Coincidencia?.Metodo,f.Coincidencia?.Folio);

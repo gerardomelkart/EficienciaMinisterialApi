@@ -53,15 +53,45 @@ public sealed class HistoricoController(HistoricoRepository datos, ProcesoHistor
         catch(ConflictoHistorico ex) { return Conflict(new { mensaje = ex.Message }); }
     }
 
+    [HttpGet("{id:guid}/detalle")]
+    public async Task<IActionResult> Detalle(Guid id, string? categoria, string? corporacion, int? anio, int pagina = 1)
+    {
+        var config = await datos.ConfiguracionAsync();
+        if(!config.Habilitada) return Forbid();
+        var previo = proceso.Obtener(Usuario,id,config.Version,false);
+        if(previo == null) return NotFound();
+        const int cantidad = 25;
+        var filas = previo.Filas.Where(f =>
+            (categoria == null || (categoria == "Advertencias" ? f.TieneAviso : f.Categoria == categoria))
+            && (corporacion == null || (f.Institucion ?? "Por identificar") == corporacion)
+            && (anio == null || (f.Periodo?.Inicio.Year ?? 0) == anio)).ToList();
+        int paginas = Math.Max(1,(filas.Count + cantidad - 1) / cantidad);
+        pagina = Math.Clamp(pagina,1,paginas);
+        return Ok(new { total = filas.Count, pagina, paginas,
+            filas = filas.Skip((pagina-1)*cantidad).Take(cantidad).Select(HistoricoExcel.Detallar) });
+    }
+
     [HttpGet("{id:guid}/previo")]
-    public async Task<IActionResult> Descargar(Guid id)
+    public async Task<IActionResult> Descargar(Guid id, string tipo = "previo")
     {
         var config = await datos.ConfiguracionAsync();
         if(!config.Habilitada) return Forbid();
         var previo = proceso.Obtener(Usuario,id,config.Version,false);
         if(previo == null) return NotFound();
         if(!await Exportacion.WaitAsync(0)) return Conflict(new { mensaje = "Ya se está generando un Excel." });
-        try { return File(HistoricoExcel.Exportar(previo),TipoExcel,"PREVIO_Historico_RND.xlsx"); }
+        try
+        {
+            if(tipo == "advertencias")
+                return File(HistoricoExcel.Advertencias(previo.Filas),TipoExcel,"Advertencias_historico.xlsx");
+            if(tipo == "incompletas")
+            {
+                var filas = previo.Filas.Where(f => f.Resultado == "INCOMPLETA")
+                    .Select(f => f.Original with { Corrige = f.Referencia, Motivo = f.Detalle }).ToList();
+                if(filas.Count == 0) return NotFound();
+                return File(HistoricoExcel.Correcciones(filas),TipoExcel,"Por_corregir.xlsx");
+            }
+            return File(HistoricoExcel.Exportar(previo),TipoExcel,"PREVIO_Historico_RND.xlsx");
+        }
         finally { Exportacion.Release(); }
     }
 

@@ -786,4 +786,16 @@ Probar("El resumen histórico distingue pendientes de RND y correcciones de orig
     Ver(libro.Worksheet(1).Cell(2,15).GetString() == "POR_REVISAR" && libro.Worksheet(1).Cell(3,12).GetString() == "INCOMPLETA",
         "El previo no refleja el cruce y la acción por fila");
 });
+Probar("El histórico exporta advertencias y permite validar la plantilla antes de confirmar", () =>
+{
+    var fila = LeerHistorico(Libro("Folio","Prueba",entidad:"")).Single();
+    var ok = LeerHistorico(Libro("Otro","Prueba")).Single();
+    ok.EstadoCruce = "LOCALIZADO";
+    using var libro = new XLWorkbook(new MemoryStream(HistoricoExcel.Advertencias([fila,ok])));
+    var hoja = libro.Worksheet(1);
+    Ver(hoja.LastRowUsed()!.RowNumber() == 2 && hoja.Cell(2,5).GetString() == "ENTIDAD_DETENCION"
+        && hoja.Cell(2,6).GetString() == "(vacío)", "Advertencia sin el campo o valor original.");
+    Ver(LeerHistorico(HistoricoExcel.Correcciones([fila.Original with { Corrige = fila.Referencia }])).Single().Corrige == fila.Referencia,
+        "No se pudo revalidar la plantilla.");
+});
 Environment.ExitCode = fallos == 0 ? 0 : 1;

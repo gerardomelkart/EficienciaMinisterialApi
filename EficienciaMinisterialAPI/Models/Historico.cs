@@ -8,6 +8,7 @@ public sealed record OrigenHistorico(string Corporacion, string Folio, string Fe
 public sealed class FilaHistorica(int fila, OrigenHistorico original, byte[] huella)
 {
     public int Fila { get; } = fila;
+    public Guid Referencia { get; } = Guid.NewGuid();
     public OrigenHistorico Original { get; } = original;
     public byte[] Huella { get; } = huella;
     public PeriodoInfo? Periodo { get; init; }
@@ -23,6 +24,18 @@ public sealed class FilaHistorica(int fila, OrigenHistorico original, byte[] hue
     public CoincidenciaRnd? Coincidencia { get; set; }
     public string? FolioBase { get; set; }
     public Guid? Corrige { get; set; } = original.Corrige;
+
+    public List<(string Campo,string Valor)> Campos { get; } = [];
+    public string Categoria => Resultado == "INTEGRADA"
+        ? EstadoCruce == "LOCALIZADO" ? "Localizadas en RND" : "Pendientes RND"
+        : Resultado switch
+        {
+            "INCOMPLETA" => "Por corregir",
+            "DUPLICADA" => "Duplicadas",
+            "EXCLUIDA" => "Faltas administrativas",
+            _ => Resultado
+        };
+    public bool TieneAviso => Resultado != "INTEGRADA" || EstadoCruce != "LOCALIZADO" || Detalle.Length > 0;
 
     public void Marcar(string resultado, string detalle)
     {
