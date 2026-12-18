@@ -114,3 +114,11 @@ El histórico admite la hoja PLANTILLA de siete columnas en .xlsx y el Excel de 
 Cada confirmación conserva el origen, crea o amplía entregas sin sustituir las respuestas de Fiscalía y aparta las filas incompletas para su corrección. Revisar en QA el reparto por corporación y quincena, los duplicados, la plantilla de Fiscalía, el acuse acumulado y los registros por corregir antes de repetir en producción.
 
 Comprobaciones locales con .NET 10 y 71 pruebas correctas, publicación autocontenida para Linux x64 y compilación de Angular con advertencia por tamaño del paquete inicial. SQL Server aislado con datos ficticios para repetición de 022, titularidad, descarte, cruce, ampliación, correcciones, permisos y 66 267 registros de prueba. Navegador con API simulada para controles y descarga. El Excel recibido se leyó en memoria para revisar estructura y catálogos, sin cargarlo en SQL ni cruzarlo con fuentes reales. No se ha desplegado en QA ni en producción.
+
+## 2026-12-18 · Rendimiento del cruce histórico
+
+Sobre API 8930ec4, las consultas de RND y RND_FA se agrupan por trimestre. Cada quincena mantiene sus reservas, límites de fecha y resolución de coincidencias. Se conserva la separación de filas incompletas y el orden de deduplicación. El progreso indica la etapa del cruce.
+
+En SQL Server local con datos ficticios, el tiempo hasta el previo pasó de 140.515 a 23.104 segundos para 66 267 filas en 36 quincenas. La comparación fila por fila coincidió también en otra prueba de 660 filas con 36 coincidencias fonéticas. Pasaron 73 pruebas con dotnet run --file verificaciones/Reglas.cs. Falta medir con fuentes reales en QA.
+
+Publicar únicamente la API después de confirmar o descartar los previos activos en memoria. Se mantienen frontend 64b7c48, BD 0718652 y script 022, sin migración adicional ni cambios en DBBridge. Sin despliegue en QA ni producción.

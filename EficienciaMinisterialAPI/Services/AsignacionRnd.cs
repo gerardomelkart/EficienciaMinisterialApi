@@ -44,8 +44,16 @@ public sealed class AsignacionRnd(IReadOnlyList<SolicitudRnd> solicitudes, Crite
     }
 
     public void PorNombreExacto(IEnumerable<CandidatoRnd> candidatos, bool administrativas)
+        => PorNombreExacto([this], candidatos, administrativas);
+
+    public static void PorNombreExacto(IEnumerable<AsignacionRnd> grupos, IEnumerable<CandidatoRnd> candidatos, bool administrativas)
     {
         var indice = candidatos.ToLookup(c => c.Nombre);
+        foreach(var grupo in grupos) grupo.BuscarExactos(indice, administrativas);
+    }
+
+    private void BuscarExactos(ILookup<string, CandidatoRnd> indice, bool administrativas)
+    {
         Aplicar(ReglasCruceRnd.Exacto, s =>
         {
             var porNombre = indice[s.Nombre].Where(c => c.Insercion >= s.DesdeNombre);
@@ -64,11 +72,25 @@ public sealed class AsignacionRnd(IReadOnlyList<SolicitudRnd> solicitudes, Crite
     }
 
     public void PorSimilitud(IEnumerable<CandidatoRnd> candidatos)
+        => PorSimilitud([this], candidatos);
+
+    public static void PorSimilitud(IEnumerable<AsignacionRnd> grupos, IEnumerable<CandidatoRnd> candidatos,
+        CancellationToken cancelacion = default)
     {
         var bloques = candidatos.Where(c => c.Fecha.HasValue).ToLookup(c =>
             (c.Entidad, c.Fecha!.Value.Year, c.Fecha.Value.Month));
+        foreach(var grupo in grupos)
+        {
+            cancelacion.ThrowIfCancellationRequested();
+            grupo.BuscarSimilares(bloques, cancelacion);
+        }
+    }
+
+    private void BuscarSimilares(ILookup<(byte, int, int), CandidatoRnd> bloques, CancellationToken cancelacion)
+    {
         IEnumerable<Eleccion> Comparar(SolicitudRnd s, bool fonetica)
         {
+            cancelacion.ThrowIfCancellationRequested();
             var fecha = s.Registro.FechaDetencion;
             foreach(var c in bloques[(s.Registro.Entidad, fecha.Year, fecha.Month)])
             {

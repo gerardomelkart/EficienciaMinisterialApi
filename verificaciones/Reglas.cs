@@ -242,6 +242,25 @@ Probar("RND resuelve aproximación, fonética española y palabras contenidas", 
     Ver(s.Localizados[1].Metodo == ReglasCruceRnd.Aproximado && s.Localizados[2].Metodo == ReglasCruceRnd.Fonetico
         && s.Localizados[3].Folio == "C" && s.Localizados[3].Metodo == ReglasCruceRnd.Fonetico, "No distinguió los tres casos.");
 });
+Probar("RND comparte candidatos sin mezclar fechas de inserción ni reservas", () =>
+{
+    var solicitud = Solicitud(1,"Persona García");
+    var libre = new AsignacionRnd([solicitud], reglasRnd);
+    var posterior = new AsignacionRnd([solicitud with { DesdeNombre = diaRnd.AddDays(1) }], reglasRnd);
+    var reservado = new AsignacionRnd([solicitud], reglasRnd);
+    reservado.Reservar("A","OTRA PERSONA",diaRnd,9);
+    AsignacionRnd.PorNombreExacto([libre,posterior,reservado],[new("A",solicitud.Nombre,diaRnd,9,diaRnd)],false);
+    Ver(libre.Localizados[1].Folio == "A" && posterior.Localizados.Count == 0 && reservado.Revisiones.ContainsKey(1),
+        "Cambió el alcance de una reserva o del límite de inserción.");
+});
+Probar("RND conserva las asignaciones fonéticas independientes al compartir el índice", () =>
+{
+    var a = new AsignacionRnd([Solicitud(1,"Yesica Vázquez")],reglasRnd);
+    var b = new AsignacionRnd([Solicitud(2,"Yesica Vázquez",diaRnd.AddDays(15))],reglasRnd);
+    AsignacionRnd.PorSimilitud([a,b],[new("B","JESSICA VASQUEZ",diaRnd,9)]);
+    Ver(a.Localizados[1].Metodo == ReglasCruceRnd.Fonetico && b.Localizados[2].Folio == "B",
+        "Una quincena bloqueó a otra.");
+});
 Probar("RND limita similitud a entidad, mes, año y 25 días inclusivos", () =>
 {
     var s = new AsignacionRnd([Solicitud(1,"Persona Garcia")],reglasRnd);
