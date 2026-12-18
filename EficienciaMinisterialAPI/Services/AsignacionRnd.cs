@@ -2,7 +2,7 @@ using EficienciaMinisterialAPI.Models;
 
 namespace EficienciaMinisterialAPI.Services;
 
-public sealed record SolicitudRnd(RegistroCarga Registro, string Original, string Corregido, string Nombre, DateTime DesdeNombre = default);
+public sealed record SolicitudRnd(RegistroCarga Registro, string Original, string Corregido, string Nombre, DateTime DesdeNombre = default, bool SoloFolio = false);
 public sealed record CandidatoRnd(string Folio, string Nombre, DateTime? Fecha, byte Entidad, DateTime Insercion = default);
 public sealed record EnlaceRnd(string Folio, string Metodo, bool OtraFecha);
 
@@ -12,7 +12,7 @@ public sealed class AsignacionRnd(IReadOnlyList<SolicitudRnd> solicitudes, Crite
     public Dictionary<int, string> Revisiones { get; } = [];
     public HashSet<int> EntidadesSinConfirmar { get; } = [];
     public HashSet<int> AvisosFa { get; } = [];
-    public IEnumerable<SolicitudRnd> Pendientes => solicitudes.Where(s => !Localizados.ContainsKey(s.Registro.Fila)
+    public IEnumerable<SolicitudRnd> Pendientes => solicitudes.Where(s => !s.SoloFolio && !Localizados.ContainsKey(s.Registro.Fila)
         && !Revisiones.ContainsKey(s.Registro.Fila) && !EntidadesSinConfirmar.Contains(s.Registro.Fila) && s.Nombre.Length > 0);
 
     private readonly Dictionary<string, HashSet<(string Nombre, DateTime Fecha, byte Entidad)>> ocupados = new(StringComparer.OrdinalIgnoreCase);

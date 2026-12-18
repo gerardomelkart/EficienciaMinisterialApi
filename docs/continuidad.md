@@ -104,3 +104,13 @@ API sobre b4f1e5f y frontend 50756b5. Sin migración adicional sobre 021. El Exc
 67 pruebas locales correctas y comprobaciones en SQL Server aislado con datos ficticios para carga inicial, ampliación, cruce, permisos, descarte y protección de confirmadas. Angular compiló con aviso de tamaño. Pendiente verificación en QA.
 
 API sobre 95c0e0a. El Excel previo de Primer Respondiente solo inmoviliza las dos filas de encabezado. Origen y Fila se desplazan con las demás columnas. Pasaron 67 pruebas locales. Sin cambios de SQL ni frontend. Pendiente verificar en QA.
+
+## 2026-12-18 · Carga histórica de Primer Respondiente
+
+API sobre `9669a4c`, base de datos `0718652` y frontend `64b7c48`. Aplicar `scripts/022_carga_historica.sql` de EficienciaMinisterialBD después de 021 en cada ambiente, antes de publicar la API y el frontend. Sin cambios en DBBridge. La función inicia desactivada y se habilita en **Administración de cargas** con un acceso de superusuario.
+
+El histórico admite la hoja PLANTILLA de siete columnas en .xlsx y el Excel de correcciones con referencia y motivo. La fecha de detención determina la quincena dentro del calendario operativo. Se cruza por quincena con RND y RND_FA. Las filas sin fecha válida o entidad solo permiten una consulta de folio como referencia. El previo muestra totales y acciones antes de confirmar. El archivo original no se almacena. Un proceso por instancia conserva el previo durante una hora y se pierde al reiniciar. Si se usan varias instancias, el usuario necesita afinidad a la misma instancia para revisar y confirmar el previo.
+
+Cada confirmación conserva el origen, crea o amplía entregas sin sustituir las respuestas de Fiscalía y aparta las filas incompletas para su corrección. Revisar en QA el reparto por corporación y quincena, los duplicados, la plantilla de Fiscalía, el acuse acumulado y los registros por corregir antes de repetir en producción.
+
+Comprobaciones locales con .NET 10 y 71 pruebas correctas, publicación autocontenida para Linux x64 y compilación de Angular con advertencia por tamaño del paquete inicial. SQL Server aislado con datos ficticios para repetición de 022, titularidad, descarte, cruce, ampliación, correcciones, permisos y 66 267 registros de prueba. Navegador con API simulada para controles y descarga. El Excel recibido se leyó en memoria para revisar estructura y catálogos, sin cargarlo en SQL ni cruzarlo con fuentes reales. No se ha desplegado en QA ni en producción.

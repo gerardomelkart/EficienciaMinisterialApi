@@ -699,4 +699,72 @@ Probar("Excel de datos se reconstruye sin binarios guardados", () =>
     Ver(libro.Worksheet(1).Cell(2, 3).GetDateTime() == new DateTime(2026, 10, 5), "Fecha reconstruida como texto");
     Ver(libro.Worksheet(1).Cell(2, 5).GetString() == "Persona de prueba", "Se perdió el dato persistido");
 });
+List<FilaHistorica> LeerHistorico(byte[] bytes, int maximo = 20)
+{
+    var inicio = new DateTime(2026, 10, 1);
+    return HistoricoExcel.Leer(bytes, new LimitesCarga { MaximoEntradasZip = 100, MaximoDescomprimidoBytes = 2000000 },
+        maximo, catalogo, [new() { Id=1, Inicio=inicio, Fin=inicio.AddDays(14) },
+            new() { Id=2, Inicio=inicio.AddDays(15), Fin=inicio.AddDays(30) }], new HashSet<string> { "SIN DATO" }, inicio.AddDays(30));
+}
+
+Probar("El histórico usa la fecha de detención, incluso si el folio indica otra quincena", () =>
+{
+    var bytes = Libro("BC/FF/004/01102026/0068", "Prueba", dos:true, fecha:new DateTime(2026,10,15));
+    using var libro = new XLWorkbook(new MemoryStream(bytes));
+    libro.Worksheet(1).Cell(3,1).Value = "SEMAR";
+    libro.Worksheet(1).Cell(3,3).Value = new DateTime(2026,10,16,22,30,0);
+    using var salida = new MemoryStream();
+    libro.SaveAs(salida);
+    var filas = LeerHistorico(salida.ToArray());
+    Ver(filas[0].Periodo?.Id == 1 && filas[1].Periodo?.Id == 2 && filas[1].Institucion == "SEMAR", "Quincena o corporación incorrecta");
+    Ver(filas.All(f => f.Resultado == "INTEGRADA"), "Rechazó una fila o asignó la quincena del folio");
+    try { LeerHistorico(salida.ToArray(), 1); throw new Exception("No aplicó el límite del servidor"); }
+    catch(FormatException) { }
+});
+Probar("El histórico conserva las referencias e informa por qué no se integran las filas incompletas", () =>
+{
+    var referencia = Guid.NewGuid();
+    var origen = new OrigenHistorico("DEFENSA", "", "", null, "", "Prueba", "CDMX", "FF", referencia) { Motivo="Falta fecha" };
+    var bytes = HistoricoExcel.Correcciones([origen]);
+    using var libro = new XLWorkbook(new MemoryStream(bytes));
+    Ver(libro.Worksheet(1).Cell(2,9).GetString() == origen.Motivo, "Falta el motivo");
+    var fila = LeerHistorico(bytes).Single();
+    Ver(fila.Resultado == "INCOMPLETA" && fila.Periodo == null && fila.Registro == null &&
+        fila.Original.Corrige == referencia, "Perdió la referencia o inventó fecha");
+    var corregida = LeerHistorico(HistoricoExcel.Correcciones([origen with { Fecha = new DateTime(2026,10,1) }])).Single();
+    Ver(corregida.Resultado == "INTEGRADA" && corregida.Original.Corrige == referencia, "No pudo volver a cargar la corrección");
+    var antigua = LeerHistorico(Libro("Folio", "Prueba", fecha:new DateTime(1900,1,1))).Single();
+    Ver(antigua.Periodo == null && antigua.Resultado == "INCOMPLETA", "Asignó una quincena ficticia");
+    var incompleta = LeerHistorico(Libro("Folio", "Prueba", entidad:"")).Single();
+    Ver(incompleta.Resultado == "INCOMPLETA" && incompleta.Registro?.FolioRnd == "FOLIO", "Perdió la consulta de folio sin entidad");
+    Ver(LeerHistorico(Libro("","SIN DATO")).Single().Registro == null, "Buscó una persona sin datos");
+    Ver(LeerHistorico(Libro("BC/IA/004/01102026/0068","Prueba")).Single().Resultado == "EXCLUIDA", "Aceptó una falta administrativa");
+});
+Probar("El histórico distingue personas, días y corporaciones y omite detenciones ya localizadas", () =>
+{
+    var indice = new IndiceHistorico();
+    var dia = new DateTime(2026,10,1);
+    Ver(indice.Revisar("A",dia,"José","F","primero") == null, "Rechazó el primer registro");
+    Ver(indice.Revisar("A",dia," JOSE ","OTRO","segundo") == "primero", "Duplicó el nombre en otra fila");
+    Ver(indice.Revisar("A",dia,"OTRA PERSONA","F","tercero") == null, "Omitió un nombre distinto");
+    Ver(indice.Revisar("B",dia,"José","F","cuarto") == null, "Mezcló dos corporaciones");
+    Ver(indice.Revisar("A",dia.AddDays(1),"José","F","quinto") == null, "Mezcló dos días");
+    Ver(indice.Revisar("A",dia,"","F","sexto") == "primero", "Duplicó un folio sin nombre");
+    Ver(indice.Localizado("A","1","2","previa") == null && indice.Localizado("A","1","2","nueva") == "previa" &&
+        indice.Localizado("B","1","2","otra") == null, "Cruce repetido o corporación incorrecta");
+});
+Probar("El resumen histórico distingue pendientes de RND y correcciones de origen", () =>
+{
+    var filas = LeerHistorico(Libro("", "Prueba", dos:true));
+    filas[0].EstadoCruce = "POR_REVISAR";
+    filas[1].Marcar("INCOMPLETA","En corrección");
+    filas[1].EstadoCruce = "LOCALIZADO";
+    Ver(ResumenHistorico.Contar(filas) is {Total:2, PendientesRnd:1, Incompletos:1, Localizados:0}, "Contó como operativa una fila incompleta");
+    var bytes = HistoricoExcel.Exportar(new(Guid.NewGuid(),1,1,"prueba.xlsx","",filas,[]));
+    using var libro = new XLWorkbook(new MemoryStream(bytes));
+    Ver(libro.Worksheet(1).Cell(2,4).GetDateTime() == new DateTime(2026,10,5) &&
+        libro.Worksheet(1).AutoFilter.Range!.RowCount() == 3, "Faltan fechas o filtros en el previo");
+    Ver(libro.Worksheet(1).Cell(2,15).GetString() == "POR_REVISAR" && libro.Worksheet(1).Cell(3,12).GetString() == "INCOMPLETA",
+        "El previo no refleja el cruce y la acción por fila");
+});
 Environment.ExitCode = fallos == 0 ? 0 : 1;

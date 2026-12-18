@@ -59,6 +59,10 @@ try
     builder.Services.AddScoped<ExcelCargaService>();
     builder.Services.AddScoped<CruceRndService>();
     builder.Services.AddScoped<CargaRepository>();
+    builder.Services.AddScoped<HistoricoRepository>();
+    builder.Services.AddScoped<CargaHistoricaService>();
+    builder.Services.AddSingleton<ProcesoHistorico>();
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<ProcesoHistorico>());
     builder.Services.AddScoped<InformePrimerRespondienteRepository>();
     builder.Services.AddScoped<PlantillaFiscaliaService>();
     if(args.Contains("--crear-superusuario"))

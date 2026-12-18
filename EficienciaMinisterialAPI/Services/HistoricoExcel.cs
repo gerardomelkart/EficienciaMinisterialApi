@@ -1,0 +1,207 @@
+using System.Globalization;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using ClosedXML.Excel;
+using DocumentFormat.OpenXml;
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Spreadsheet;
+using EficienciaMinisterialAPI.Models;
+using static EficienciaMinisterialAPI.Services.ExcelCargaService;
+
+namespace EficienciaMinisterialAPI.Services;
+
+public static class HistoricoExcel
+{
+    private const string Referencia = "REFERENCIA_HISTORICA";
+
+    public static List<FilaHistorica> Leer(byte[] archivo, LimitesCarga limites, int maximo, CatalogoCaptura catalogos,
+        IEnumerable<PeriodoInfo> periodos, IReadOnlySet<string> sinDato, DateTime hoy, CancellationToken token = default)
+    {
+        using var entrada = new MemoryStream(archivo);
+        using(var zip = new ZipArchive(entrada, ZipArchiveMode.Read, true))
+        {
+            if(zip.Entries.Count > limites.MaximoEntradasZip || zip.Entries.Sum(e => e.Length) > limites.MaximoDescomprimidoBytes)
+                throw new ErrorFormatoCarga("El contenido del archivo supera el límite de seguridad.");
+        }
+        entrada.Position = 0;
+        using var libro = new XLWorkbook(entrada);
+        if(!libro.TryGetWorksheet("PLANTILLA", out var hoja) ||
+            !Encabezados.Select((campo,i) => !hoja.Cell(1,i+1).HasFormula && hoja.Cell(1,i+1).GetString().Trim() == campo).All(v => v))
+            throw new ErrorFormatoCarga("Use la hoja PLANTILLA con las siete columnas de Primer Respondiente en su orden original.");
+        int ultima = hoja.LastRowUsed()?.RowNumber() ?? 1;
+        if(ultima - 1 > maximo) throw new ErrorFormatoCarga($"El histórico admite hasta {maximo:N0} filas por archivo.");
+        var columnas = hoja.LastColumnUsed()?.ColumnNumber() ?? 0;
+        if(columnas > 9 || (columnas >= 8 && (hoja.Cell(1,8).HasFormula || hoja.Cell(1,8).GetString().Trim() != Referencia))
+            || (columnas == 9 && (hoja.Cell(1,9).HasFormula || hoja.Cell(1,9).GetString().Trim() != "MOTIVO")))
+            throw new ErrorFormatoCarga("Hay columnas adicionales. Use la plantilla original o la de correcciones sin modificar los encabezados.");
+
+        var instituciones = NormalizarCatalogo(catalogos.Corporaciones);
+        var entidades = NormalizarCatalogo(catalogos.Entidades);
+        var fueros = NormalizarCatalogo(catalogos.Fueros);
+        var calendario = periodos.ToDictionary(p => p.Inicio.Date);
+        var referencias = new HashSet<Guid>();
+        var filas = new List<FilaHistorica>();
+        for(int i = 2; i <= ultima; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var celdas = Enumerable.Range(1,columnas).Select(c => hoja.Cell(i,c)).ToArray();
+            if(celdas.Any(c => c.HasFormula))
+                throw new ErrorFormatoCarga($"Fila {i}. Sustituya las fórmulas por valores antes de importar.");
+            var valores = celdas.Select(c => c.GetString()).ToArray();
+            if(valores.All(string.IsNullOrWhiteSpace)) continue;
+            Guid? corrige = null;
+            if(columnas >= 8)
+            {
+                if(!Guid.TryParse(valores[7], out var referencia) || !referencias.Add(referencia))
+                    throw new ErrorFormatoCarga($"Fila {i}. Conserve la referencia de corrección sin repetirla.");
+                corrige = referencia;
+            }
+            DateTime? fecha = LeerFecha(celdas[2], out var dia) ? dia.Date : null;
+            if(fecha.HasValue) valores[2] = dia.ToString("O", CultureInfo.InvariantCulture);
+            var original = new OrigenHistorico(valores[0],valores[1],valores[2],fecha,valores[3],valores[4],valores[5],valores[6],corrige);
+            var huella = SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\u001f',valores.Take(7).Select(Normalizar))));
+            var institucion = instituciones.GetValueOrDefault(Normalizar(original.Corporacion));
+            byte entidad = entidades.GetValueOrDefault(Normalizar(original.Entidad));
+            string fuero = fueros.GetValueOrDefault(Normalizar(original.Fuero), "");
+            PeriodoInfo? periodo = null;
+            if(fecha is DateTime d && d <= hoy)
+                periodo = calendario.GetValueOrDefault(new DateTime(d.Year, d.Month, d.Day <= 15 ? 1 : 16));
+
+            string folio = Normalizar(original.Folio);
+            string nombre = original.Nombre.Trim();
+            if(sinDato.Contains(ReglasCruceRnd.Nombre(folio)) || celdas[1].DataType == XLDataType.Error) folio = "";
+            if(sinDato.Contains(ReglasCruceRnd.Nombre(nombre)) || celdas[4].DataType == XLDataType.Error) nombre = "";
+            bool largo = original.Folio.Length > 40 || folio.Length > 40 || nombre.Length > 300 || original.Autoridad.Length > 500;
+            var motivos = new List<string>();
+            if(institucion == null) motivos.Add("Revise la corporación.");
+            if(fecha == null) motivos.Add("Capture la fecha de detención como fecha de Excel.");
+            else if(fecha > hoy) motivos.Add("La fecha de detención es futura.");
+            else if(periodo == null) motivos.Add("La fecha de detención no corresponde a una quincena habilitada.");
+            if(entidad == 0) motivos.Add("Falta la entidad de detención o no figura en el catálogo.");
+            if(folio.Length == 0 && nombre.Length == 0) motivos.Add("Falta el folio o el nombre.");
+            if(fuero.Length == 0 && !string.IsNullOrWhiteSpace(original.Fuero)) motivos.Add("Fuero fuera de catálogo.");
+            if(largo) motivos.Add("Se excede la longitud de folio, autoridad o nombre.");
+            if(celdas.Any(c => c.DataType == XLDataType.Error)) motivos.Add("Hay celdas con error de Excel.");
+
+            // Sin fecha o territorio sólo se admite consultar el folio como referencia.
+            // Esos valores ausentes nunca se escriben en registro ni habilitan el envío a Fiscalía.
+            var consulta = !largo && (folio.Length > 0 || (nombre.Length > 0 && periodo != null && entidad != 0))
+                ? new RegistroCarga(i, institucion ?? "", folio, fecha.GetValueOrDefault(), original.Autoridad.Trim(),
+                    nombre, entidad, fuero, original.Folio)
+                : null;
+            var fila = new FilaHistorica(i, original, huella)
+            {
+                Institucion = institucion, Periodo = periodo, Registro = consulta
+            };
+            if(motivos.Count > 0) fila.Marcar("INCOMPLETA",string.Join(" ",motivos));
+            if(ReglasCruceRnd.EsFaltaAdministrativa(folio)) fila.Marcar("EXCLUIDA","Folio de falta administrativa.");
+            filas.Add(fila);
+        }
+        if(filas.Count == 0) throw new ErrorFormatoCarga("La plantilla no contiene datos.");
+        return filas;
+    }
+
+    public static byte[] Correcciones(IEnumerable<OrigenHistorico> filas)
+    {
+        using var libro = new XLWorkbook();
+        var hoja = libro.AddWorksheet("PLANTILLA");
+        hoja.Cell(1,1).InsertData(new[] { Encabezados.Append(Referencia).Append("MOTIVO").ToArray() });
+        hoja.Cell(2,1).InsertData(filas.Select(f => new object?[] {f.Corporacion,f.Folio,(object?)f.Fecha ?? f.FechaOriginal,
+            f.Autoridad,f.Nombre,f.Entidad,f.Fuero,f.Corrige?.ToString(),f.Motivo}));
+        hoja.Column(3).Style.DateFormat.Format = "dd/mm/yyyy";
+        hoja.Columns(1,8).Width = 32;
+        hoja.Columns(4,5).Width = 48;
+        hoja.Column(9).Width = 64;
+        Encabezado(hoja,9);
+        using var salida = new MemoryStream();
+        libro.SaveAs(salida);
+        return salida.ToArray();
+    }
+
+    private static void Encabezado(IXLWorksheet hoja, int columnas)
+    {
+        var cabecera = hoja.Range(1,1,1,columnas);
+        cabecera.Style.Fill.BackgroundColor = XLColor.FromHtml("#691C32");
+        cabecera.Style.Font.FontColor = XLColor.White;
+        cabecera.Style.Font.Bold = true;
+        hoja.Row(1).Height = 24;
+        hoja.SheetView.FreezeRows(1);
+        hoja.RangeUsed()!.SetAutoFilter();
+    }
+
+    public static byte[] Exportar(PrevioHistorico previo)
+    {
+        using var libro = new XLWorkbook();
+        var hoja = libro.AddWorksheet("PREVIO - Sin valor de acuse");
+        string[] columnas = ["Fila", ..Encabezados, "Corporación reconocida", "Inicio", "Fin", "Acción", "Folio vigente",
+            "Detalle", "Cruce", "Fuente RND", "Fuente FA", "Método", "Folio localizado", "Nombre RND", "Fecha RND",
+            "Entidad RND", "ID detenido", "ID detención"];
+        hoja.Cell(1,1).InsertData(new[] { columnas });
+        IEnumerable<object?[]> datos = previo.Filas.Select(f =>
+        {
+            var o = f.Original;
+            var c = f.Coincidencia;
+            return new object?[] { f.Fila,o.Corporacion,o.Folio,(object?)o.Fecha ?? o.FechaOriginal,o.Autoridad,o.Nombre,
+                o.Entidad,o.Fuero,f.Institucion,f.Periodo?.Inicio,f.Periodo?.Fin,
+                f.Resultado == "INTEGRADA" ? (f.FolioBase == null ? "Crear entrega" : "Agregar a entrega") : f.Resultado,
+                f.FolioBase,f.Detalle,f.EstadoCruce ?? "Sin consulta",f.Fuente,f.FuenteFa,c?.Metodo,c?.Folio,c?.NombrePr,
+                c?.FechaDetencion,c?.Entidad,c?.IdDetenido,c?.IdDetencion };
+        });
+        hoja.Columns(1,columnas.Length).Width = 25;
+        foreach(int i in new[]{4,10,11,21}) hoja.Column(i).Style.DateFormat.Format = "dd/mm/yyyy";
+        foreach(int i in new[]{5,6,14,20}) hoja.Column(i).Width = 54;
+        Encabezado(hoja,columnas.Length);
+        hoja.Range(1,15,1,columnas.Length).Style.Fill.BackgroundColor = XLColor.FromHtml("#22594D");
+        using var salida = new MemoryStream();
+        libro.SaveAs(salida);
+        // ClosedXML construye la cabecera y los estilos. Escribir una fila a la vez evita
+        // mantener hasta 2.4 millones de celdas del previo en memoria.
+        salida.Position = 0;
+        using(var documento = SpreadsheetDocument.Open(salida, true))
+        {
+            var parte = documento.WorkbookPart!.WorksheetParts.Single();
+            using var lector = OpenXmlReader.Create(parte);
+            lector.Read();
+            var plantilla = (Worksheet)lector.LoadCurrentElement()!;
+            lector.Close();
+            var rango = hoja.Range(1,1,previo.Filas.Count+1,columnas.Length).RangeAddress.ToString();
+            if(plantilla.SheetDimension != null) plantilla.SheetDimension.Reference = rango;
+            plantilla.Elements<AutoFilter>().Single().Reference = rango;
+            var formatoFecha = plantilla.Descendants<Column>().First(c => c.Min!.Value <= 4 && c.Max!.Value >= 4).Style;
+            using var escritor = OpenXmlWriter.Create(parte);
+            escritor.WriteStartElement(plantilla);
+            foreach(var nodo in plantilla.ChildElements)
+            {
+                if(nodo is not SheetData encabezado)
+                {
+                    escritor.WriteElement(nodo);
+                    continue;
+                }
+                escritor.WriteStartElement(encabezado);
+                escritor.WriteElement(encabezado.Elements<Row>().Single());
+                uint numero = 1;
+                foreach(var valores in datos)
+                {
+                    escritor.WriteStartElement(new Row { RowIndex=++numero });
+                    foreach(var valor in valores)
+                    {
+                        var celda = valor switch
+                        {
+                            null => new Cell(),
+                            int n => new Cell { CellValue = new CellValue(n) },
+                            DateTime d => new Cell { StyleIndex = formatoFecha, CellValue = new CellValue(d.ToOADate()) },
+                            _ => new Cell { DataType = CellValues.InlineString,
+                                InlineString = new InlineString(new Text(valor.ToString()!) { Space = SpaceProcessingModeValues.Preserve }) }
+                        };
+                        escritor.WriteElement(celda);
+                    }
+                    escritor.WriteEndElement();
+                }
+                escritor.WriteEndElement();
+            }
+            escritor.WriteEndElement();
+        }
+        return salida.ToArray();
+    }
+}

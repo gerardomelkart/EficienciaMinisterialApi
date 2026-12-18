@@ -20,7 +20,7 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
             && fecha <= hoy.Date).OrderDescending(StringComparer.Ordinal).FirstOrDefault();
     }
 
-    public async Task<ResultadoCruceRnd> CruzarAsync(IReadOnlyList<RegistroCarga> registros, DateTime inicio, DateTime fin, Guid? entrega = null)
+    public async Task<ResultadoCruceRnd> CruzarAsync(IReadOnlyList<RegistroCarga> registros, DateTime inicio, DateTime fin, Guid? entrega = null, bool historico = false)
     {
         await using var operativa = await factory.AbrirAsync();
         using var datos = await operativa.QueryMultipleAsync("""
@@ -37,8 +37,8 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
             FROM primer_respondiente.carga c JOIN primer_respondiente.registro r ON r.id_carga=c.id
             JOIN primer_respondiente.coincidencia_rnd m ON m.registro=r.id
             WHERE c.vigente=1 AND c.reabierta=0 AND c.estado='CONFIRMADA' AND r.estado_cruce='LOCALIZADO'
-              AND c.periodo_inicio=@inicio AND c.periodo_fin=@fin AND (c.id=@entrega OR c.institucion<>@corporacion);
-            """, new { inicio, fin, entrega, corporacion = registros.FirstOrDefault()?.Corporacion });
+              AND c.periodo_inicio=@inicio AND c.periodo_fin=@fin AND (@historico=1 OR c.id=@entrega OR c.institucion<>@corporacion);
+            """, new { inicio = inicio == default ? (DateTime?)null : inicio, fin = fin == default ? (DateTime?)null : fin, entrega, historico, corporacion = registros.FirstOrDefault()?.Corporacion });
         var reglas = await datos.ReadSingleAsync<CriteriosCruceRnd>();
         var sinDato = (await datos.ReadAsync<string>()).Select(ReglasCruceRnd.Nombre).ToHashSet();
         var correcciones = (await datos.ReadAsync<(byte Entidad, string Capturada, string Correcta)>())
@@ -51,12 +51,14 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
         {
             var original = ExcelCargaService.Normalizar(r.FolioRnd);
             if(sinDato.Contains(ReglasCruceRnd.Nombre(original))) original = "";
-            var corregido = ReglasCruceRnd.CorregirFolio(original, r.FechaDetencion, inicio, fin,
-                correcciones.GetValueOrDefault(r.Entidad), out var fuera);
+            var soloFolio = historico && (inicio == default || r.Entidad == 0);
+            bool fuera = false;
+            var corregido = soloFolio || inicio == default ? "" : ReglasCruceRnd.CorregirFolio(original, r.FechaDetencion, inicio, fin,
+                correcciones.GetValueOrDefault(r.Entidad), out fuera);
             if(fuera) fueraDePeriodo.Add(r.Fila);
             var nombre = ReglasCruceRnd.Nombre(r.NombreDetenido);
             if(nombre.Count(char.IsAsciiLetter) < reglas.LetrasMinimas || sinDato.Contains(nombre)) nombre = "";
-            solicitudes.Add(new(r, original, corregido, nombre, reglas.DesdeNombre(inicio, r.FechaDetencion)));
+            solicitudes.Add(new(r, original, corregido, nombre, soloFolio ? default : reglas.DesdeNombre(inicio, r.FechaDetencion), soloFolio));
         }
         var normal = new AsignacionRnd(solicitudes, reglas);
         foreach(var r in reservados) normal.Reservar(r.Folio, ReglasCruceRnd.Nombre(r.Nombre), r.Fecha, r.Entidad);
