@@ -165,18 +165,16 @@ public static class HistoricoExcel
 
     public static byte[] Advertencias(IEnumerable<FilaHistorica> filas)
     {
-        using var libro = new XLWorkbook();
-        var hoja = libro.AddWorksheet("Advertencias");
-        hoja.Cell(1,1).InsertData(new[] {new[]{"Fila","Corporación","Año","Categoría","Campo","Valor en el archivo","Detalle","Resultado del cruce"}});
-        hoja.Cell(2,1).InsertData(filas.Where(f => f.TieneAviso).Select(Detallar));
-        hoja.Columns(1,8).Width = 23;
-        hoja.Columns(5,6).Width = 40;
-        hoja.Columns(7,8).Width = 75;
-        Encabezado(hoja,8);
-        using var salida = new MemoryStream();
-        libro.SaveAs(salida);
-        return salida.ToArray();
+        var avisos = filas.Where(f => f.TieneAviso).Select(Detallar)
+            .Select(d => new IncidenciaValidacion("Observación", d.Fila, d.Campo,
+                $"{d.Categoria} · {d.Detalle}", d.Valor,
+                $"{d.Corporacion} · {d.Anio?.ToString() ?? "Sin quincena"}\n{d.Cruce}"));
+        return ExportarResultados(avisos.ToList());
     }
+
+    // Excel reserva el número 60 para el 29/02/1900 ficticio.
+    private static double FechaExcel(DateTime fecha) =>
+        fecha.ToOADate() - (fecha.Year == 1900 && fecha.Month <= 2 ? 1 : 0);
 
     public static byte[] Exportar(PrevioHistorico previo)
     {
@@ -218,7 +216,7 @@ public static class HistoricoExcel
             plantilla.Elements<AutoFilter>().Single().Reference = rango;
             var formatoFecha = plantilla.Descendants<Column>().First(c => c.Min!.Value <= 4 && c.Max!.Value >= 4).Style;
             using var escritor = OpenXmlWriter.Create(parte);
-            escritor.WriteStartElement(plantilla);
+            escritor.WriteStartElement(plantilla, plantilla.GetAttributes(), plantilla.NamespaceDeclarations);
             foreach(var nodo in plantilla.ChildElements)
             {
                 if(nodo is not SheetData encabezado)
@@ -238,7 +236,7 @@ public static class HistoricoExcel
                         {
                             null => new Cell(),
                             int n => new Cell { CellValue = new CellValue(n) },
-                            DateTime d => new Cell { StyleIndex = formatoFecha, CellValue = new CellValue(d.ToOADate()) },
+                            DateTime d => new Cell { StyleIndex = formatoFecha, CellValue = new CellValue(FechaExcel(d)) },
                             _ => new Cell { DataType = CellValues.InlineString,
                                 InlineString = new InlineString(new Text(valor.ToString()!) { Space = SpaceProcessingModeValues.Preserve }) }
                         };

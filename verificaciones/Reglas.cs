@@ -780,6 +780,12 @@ Probar("El resumen histórico distingue pendientes de RND y correcciones de orig
     filas[1].EstadoCruce = "LOCALIZADO";
     Ver(ResumenHistorico.Contar(filas) is {Total:2, PendientesRnd:1, Incompletos:1, Localizados:0}, "Contó como operativa una fila incompleta");
     var bytes = HistoricoExcel.Exportar(new(Guid.NewGuid(),1,1,"prueba.xlsx","",filas,[]));
+    using(var zip = new System.IO.Compression.ZipArchive(new MemoryStream(bytes)))
+    using(var xml = zip.GetEntry("xl/worksheets/sheet1.xml")!.Open())
+    {
+        var raiz = System.Xml.Linq.XElement.Load(xml);
+        Ver(raiz.GetNamespaceOfPrefix("x14ac") != null, "Falta la declaración de compatibilidad de Excel.");
+    }
     using var libro = new XLWorkbook(new MemoryStream(bytes));
     Ver(libro.Worksheet(1).Cell(2,4).GetDateTime() == new DateTime(2026,10,5) &&
         libro.Worksheet(1).AutoFilter.Range!.RowCount() == 3, "Faltan fechas o filtros en el previo");
@@ -793,9 +799,16 @@ Probar("El histórico exporta advertencias y permite validar la plantilla antes 
     ok.EstadoCruce = "LOCALIZADO";
     using var libro = new XLWorkbook(new MemoryStream(HistoricoExcel.Advertencias([fila,ok])));
     var hoja = libro.Worksheet(1);
-    Ver(hoja.LastRowUsed()!.RowNumber() == 2 && hoja.Cell(2,5).GetString() == "ENTIDAD_DETENCION"
-        && hoja.Cell(2,6).GetString() == "(vacío)", "Advertencia sin el campo o valor original.");
+    Ver(hoja.LastRowUsed()!.RowNumber() == 2 && hoja.Name == "Validación" && hoja.Tables.Any() && hoja.Cell(2,3).GetString() == "ENTIDAD_DETENCION"
+        && hoja.Cell(2,4).GetString() == "(vacío)", "Advertencia sin el campo o valor original.");
     Ver(LeerHistorico(HistoricoExcel.Correcciones([fila.Original with { Corrige = fila.Referencia }])).Single().Corrige == fila.Referencia,
         "No se pudo revalidar la plantilla.");
+});
+Probar("El previo conserva el número de serie de las fechas antiguas de Excel", () =>
+{
+    var filas = LeerHistorico(Libro("Folio","Prueba",fecha:new DateTime(1900,1,18)));
+    var bytes = HistoricoExcel.Exportar(new(Guid.NewGuid(),1,1,"prueba.xlsx","",filas,[]));
+    using var libro = new XLWorkbook(new MemoryStream(bytes));
+    Ver(libro.Worksheet(1).Cell(2,4).GetDateTime() == new DateTime(1900,1,18), "La fecha cambió de día.");
 });
 Environment.ExitCode = fallos == 0 ? 0 : 1;

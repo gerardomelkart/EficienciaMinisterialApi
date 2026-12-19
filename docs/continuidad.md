@@ -134,3 +134,7 @@ Pruebas locales con 74 reglas, publicación Linux x64, SQL Server aislado con re
 Sobre API c12803c y frontend fee3af2. El previo se renueva cada dos minutos con sesión vigente. POST api/historico/{id}/mantener verifica titular y versión. Sin renovación, la API libera el previo tras 15 minutos. Al abandonar la revisión se solicita el descarte, excepto durante la confirmación. El cierre de sesión y la duración del token se conservan.
 
 Pruebas locales de renovación y rechazo de otro identificador en SQL Server aislado. Angular compiló con aviso por tamaño inicial. Chromium con API simulada para cancelar y aceptar la salida. Sin SQL adicional ni despliegue en QA o producción. Publicar la API antes del frontend y resolver antes los previos en memoria.
+
+## 2026-12-18 · Descargas históricas
+
+API sobre 840b564. Se conservan las declaraciones XML del previo y las fechas de enero y febrero de 1900 en la exportación. Advertencias reutiliza el Excel de validación regular y mantiene categoría, corporación y año en el detalle y el resultado. Pasaron 75 pruebas locales con .NET 10. Sin SQL ni cambios de frontend. Sin despliegue en QA o producción. Comprobar ambas descargas en Excel de escritorio al publicar.
