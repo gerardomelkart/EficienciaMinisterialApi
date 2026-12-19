@@ -25,6 +25,8 @@ public sealed class ProcesoHistorico(IServiceScopeFactory scopes, ILogger<Proces
     private readonly Channel<(Trabajo Trabajo, byte[] Archivo)> cola = Channel.CreateBounded<(Trabajo,byte[])>(1);
     private Trabajo? actual;
 
+    private static DateTime LimiteInactividad => DateTime.UtcNow.AddMinutes(15);
+
     private void Limpiar(long version)
     {
         if(actual == null || actual.Estado.Estado == "CONFIRMANDO") return;
@@ -79,6 +81,7 @@ public sealed class ProcesoHistorico(IServiceScopeFactory scopes, ILogger<Proces
             Limpiar(version);
             if(actual == null || actual.Usuario != usuario || actual.Estado.Id != id || actual.Estado.Estado != "PREVIO")
                 return null;
+            actual.Vence = LimiteInactividad;
             if(confirmar) actual.Estado = actual.Estado with { Estado = "CONFIRMANDO", Mensaje = "Guardando el histórico" };
             return actual.Previo;
         }
@@ -89,6 +92,7 @@ public sealed class ProcesoHistorico(IServiceScopeFactory scopes, ILogger<Proces
         lock(puerta)
         {
             if(actual?.Estado.Id != id) return;
+            actual.Vence = LimiteInactividad;
             if(confirmado) actual.Previo = null;
             actual.Estado = actual.Estado with
             {
@@ -141,7 +145,7 @@ public sealed class ProcesoHistorico(IServiceScopeFactory scopes, ILogger<Proces
                 t.Previo = previo;
                 t.Estado = new(t.Estado.Id,t.Estado.Archivo,"PREVIO","Revise el previo antes de confirmar",
                     resumen.Total,resumen.Total,resumen,grupos,nuevas,entregas.Count-nuevas);
-                t.Vence = DateTime.UtcNow.AddHours(1);
+                t.Vence = LimiteInactividad;
             }
             logger.LogInformation("Previo histórico {Id}: {Total} filas, {Nuevas} entregas nuevas, {Ampliadas} ampliaciones",
                 previo.Id,resumen.Total,nuevas,entregas.Count-nuevas);

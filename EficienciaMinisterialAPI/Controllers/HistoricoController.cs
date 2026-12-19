@@ -109,6 +109,14 @@ public sealed class HistoricoController(HistoricoRepository datos, ProcesoHistor
         finally { Exportacion.Release(); }
     }
 
+    [HttpPost("{id:guid}/mantener")]
+    public async Task<IActionResult> Mantener(Guid id)
+    {
+        var config = await datos.ConfiguracionAsync();
+        if(!config.Habilitada) return Forbid();
+        return proceso.Obtener(Usuario,id,config.Version,false) == null ? NotFound() : NoContent();
+    }
+
     [HttpPost("{id:guid}/descartar")]
     public IActionResult Descartar(Guid id) => proceso.Descartar(Usuario,id) ? NoContent() : NotFound();
 

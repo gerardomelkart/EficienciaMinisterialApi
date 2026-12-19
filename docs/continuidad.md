@@ -128,3 +128,9 @@ Publicar únicamente la API después de confirmar o descartar los previos activo
 API sobre e14ec68, frontend 1a87a76 y BD 000c0c4. Aplicar scripts/023_equivalencias_entidades.sql después de 022. El catálogo de equivalencias es compartido por las cargas que permiten alias. El detalle paginado y los libros se generan desde el previo de su titular. Las referencias de la plantilla se generan en el previo y se guardan al confirmar. Descartar la plantilla si se descarta el previo.
 
 Pruebas locales con 74 reglas, publicación Linux x64, SQL Server aislado con repetición del script 023, 66 267 filas ficticias, descargas y vínculo de corrección. Angular compiló con advertencia de tamaño inicial. En Chromium se probaron tarjetas, paginación, filtro de corporación y descargas con API simulada. Sin despliegue en QA o producción. Antes de reiniciar resolver los previos en memoria. En QA validar los totales tras aplicar los alias y subir una corrección después de confirmar.
+
+## 2026-12-18 · Salida de la revisión histórica
+
+Sobre API c12803c y frontend fee3af2. El previo se renueva cada dos minutos con sesión vigente. POST api/historico/{id}/mantener verifica titular y versión. Sin renovación, la API libera el previo tras 15 minutos. Al abandonar la revisión se solicita el descarte, excepto durante la confirmación. El cierre de sesión y la duración del token se conservan.
+
+Pruebas locales de renovación y rechazo de otro identificador en SQL Server aislado. Angular compiló con aviso por tamaño inicial. Chromium con API simulada para cancelar y aceptar la salida. Sin SQL adicional ni despliegue en QA o producción. Publicar la API antes del frontend y resolver antes los previos en memoria.
