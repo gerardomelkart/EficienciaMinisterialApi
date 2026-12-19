@@ -16,7 +16,8 @@ public static class HistoricoExcel
     private const string Referencia = "REFERENCIA_HISTORICA";
 
     public static List<FilaHistorica> Leer(byte[] archivo, LimitesCarga limites, int maximo, CatalogoCaptura catalogos,
-        IEnumerable<PeriodoInfo> periodos, IReadOnlySet<string> sinDato, DateTime hoy, CancellationToken token = default)
+        IEnumerable<PeriodoInfo> periodos, IReadOnlySet<string> sinDato, DateTime hoy, CancellationToken token = default,
+        IReadOnlyDictionary<string,(byte Id,string Nombre)>? prefijos = null)
     {
         using var entrada = new MemoryStream(archivo);
         using(var zip = new ZipArchive(entrada, ZipArchiveMode.Read, true))
@@ -72,6 +73,16 @@ public static class HistoricoExcel
             string nombre = original.Nombre.Trim();
             if(sinDato.Contains(ReglasCruceRnd.Nombre(folio)) || celdas[1].DataType == XLDataType.Error) folio = "";
             if(sinDato.Contains(ReglasCruceRnd.Nombre(nombre)) || celdas[4].DataType == XLDataType.Error) nombre = "";
+            string? deducida = null;
+            if(string.IsNullOrWhiteSpace(original.Entidad) && prefijos != null && folio.Length is >= 3 and <= 40
+                && folio[2] == '/' && folio.All(c => char.IsAsciiLetterOrDigit(c) || c == '/')
+                && !ReglasCruceRnd.EsFaltaAdministrativa(folio)
+                && prefijos.TryGetValue(folio[..2], out var codigo)
+                && ReglasCruceRnd.CorregirFolio(folio,fecha ?? default,DateTime.MinValue,DateTime.MaxValue,null,out _).Length > 0)
+            {
+                entidad = codigo.Id;
+                deducida = codigo.Nombre;
+            }
             bool largo = original.Folio.Length > 40 || folio.Length > 40 || nombre.Length > 300 || original.Autoridad.Length > 500;
             var motivos = new List<string>();
             var campos = new SortedSet<int>();
@@ -108,6 +119,10 @@ public static class HistoricoExcel
             foreach(int j in campos)
                 fila.Campos.Add((Encabezados[j], j == 2 && fecha.HasValue ? dia.ToString("dd/MM/yyyy") : valores[j]));
             if(motivos.Count > 0) fila.Marcar("INCOMPLETA",string.Join(" ",motivos));
+            if(deducida != null)
+            {
+                fila.Marcar(fila.Resultado,$"Entidad obtenida del folio ({folio[..2]}): {deducida}.");
+            }
             if(ReglasCruceRnd.EsFaltaAdministrativa(folio)) fila.Marcar("EXCLUIDA","Folio de falta administrativa.");
             filas.Add(fila);
         }

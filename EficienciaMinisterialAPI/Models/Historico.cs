@@ -30,7 +30,7 @@ public sealed class FilaHistorica(int fila, OrigenHistorico original, byte[] hue
         ? EstadoCruce == "LOCALIZADO" ? "Localizadas en RND" : "Pendientes RND"
         : Resultado switch
         {
-            "INCOMPLETA" => "Por corregir",
+            "INCOMPLETA" => "No localizados",
             "DUPLICADA" => "Duplicadas",
             "EXCLUIDA" => "Faltas administrativas",
             _ => Resultado

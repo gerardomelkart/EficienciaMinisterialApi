@@ -65,7 +65,7 @@ public sealed class HistoricoRepository(SqlConnectionFactory factory)
             """ + " " + Pendientes + " ORDER BY f.lote,f.fila")).AsList();
     }
 
-    public async Task<(HashSet<string> SinDato, DateTime Hoy, int Lotes)> ReglasAsync(string hash)
+    public async Task<(HashSet<string> SinDato, DateTime Hoy, int Lotes, Dictionary<string,(byte Id,string Nombre)> Prefijos)> ReglasAsync(string hash)
     {
         await using var db = await factory.AbrirAsync();
         if(await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM primer_respondiente.historico_lote WHERE sha256=@hash",new { hash }) > 0)
@@ -73,7 +73,19 @@ public sealed class HistoricoRepository(SqlConnectionFactory factory)
         var hoy = await db.ExecuteScalarAsync<DateTime>("SELECT CONVERT(date,SYSUTCDATETIME() AT TIME ZONE 'UTC' AT TIME ZONE 'Central Standard Time (Mexico)')");
         var sinDato = await db.QueryAsync<string>("SELECT valor FROM catalogo.sin_dato_rnd");
         var lotes = await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM primer_respondiente.historico_lote");
-        return (sinDato.Select(ReglasCruceRnd.Nombre).ToHashSet(),hoy,lotes);
+        var prefijos = await db.QueryAsync<(string Codigo, byte Id, string Nombre)>("""
+            SELECT p.codigo, MIN(e.id), MIN(e.nombre)
+            FROM catalogo.entidad e
+            JOIN (
+                SELECT siglas_renapo codigo,id FROM catalogo.entidad
+                UNION ALL SELECT valor,id_entidad FROM catalogo.entidad_alias WHERE LEN(valor)=2
+                UNION ALL SELECT capturada,entidad FROM catalogo.correccion_entidad_folio_rnd
+            ) p ON p.id=e.id
+            WHERE e.activo=1 AND e.permite_captura=1 AND LEN(p.codigo)=2
+            GROUP BY p.codigo HAVING COUNT(DISTINCT e.id)=1
+            """);
+        return (sinDato.Select(ReglasCruceRnd.Nombre).ToHashSet(),hoy,lotes,
+            prefijos.ToDictionary(p => p.Codigo.Trim(), p => (p.Id,p.Nombre), StringComparer.OrdinalIgnoreCase));
     }
 
     public async Task<List<EntregaHistorica>> RevisarAsync(List<FilaHistorica> filas, IndiceHistorico indice)

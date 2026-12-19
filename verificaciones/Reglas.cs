@@ -718,12 +718,12 @@ Probar("Excel de datos se reconstruye sin binarios guardados", () =>
     Ver(libro.Worksheet(1).Cell(2, 3).GetDateTime() == new DateTime(2026, 10, 5), "Fecha reconstruida como texto");
     Ver(libro.Worksheet(1).Cell(2, 5).GetString() == "Persona de prueba", "Se perdió el dato persistido");
 });
-List<FilaHistorica> LeerHistorico(byte[] bytes, int maximo = 20)
+List<FilaHistorica> LeerHistorico(byte[] bytes, int maximo = 20, Dictionary<string,(byte Id,string Nombre)>? prefijos = null)
 {
     var inicio = new DateTime(2026, 10, 1);
     return HistoricoExcel.Leer(bytes, new LimitesCarga { MaximoEntradasZip = 100, MaximoDescomprimidoBytes = 2000000 },
         maximo, catalogo, [new() { Id=1, Inicio=inicio, Fin=inicio.AddDays(14) },
-            new() { Id=2, Inicio=inicio.AddDays(15), Fin=inicio.AddDays(30) }], new HashSet<string> { "SIN DATO" }, inicio.AddDays(30));
+            new() { Id=2, Inicio=inicio.AddDays(15), Fin=inicio.AddDays(30) }], new HashSet<string> { "SIN DATO" }, inicio.AddDays(30), prefijos:prefijos);
 }
 
 Probar("El histórico usa la fecha de detención, incluso si el folio indica otra quincena", () =>
@@ -810,5 +810,18 @@ Probar("El previo conserva el número de serie de las fechas antiguas de Excel",
     var bytes = HistoricoExcel.Exportar(new(Guid.NewGuid(),1,1,"prueba.xlsx","",filas,[]));
     using var libro = new XLWorkbook(new MemoryStream(bytes));
     Ver(libro.Worksheet(1).Cell(2,4).GetDateTime() == new DateTime(1900,1,18), "La fecha cambió de día.");
+});
+Probar("El histórico deduce la entidad solo cuando está vacía y el folio es válido", () =>
+{
+    FilaHistorica Capturar(string folio, string entidad = "") =>
+        LeerHistorico(Libro(folio,"Prueba",entidad:entidad),prefijos:new() { ["AS"] = (1,"Aguascalientes") }).Single();
+    const string valido = "AS/FC/002/05102026/0016";
+    var fila = Capturar(valido);
+    Ver(fila.Registro?.Entidad == 1 && fila.Resultado == "INTEGRADA" && fila.Original.Entidad == ""
+        && fila.Detalle.Contains("Aguascalientes"), "No conservó el origen y la entidad deducida.");
+    Ver(Capturar(valido,"CDMX").Registro?.Entidad == 9, "Sobrescribió la entidad capturada.");
+    Ver(Capturar(valido,"Ambigua").Resultado == "INCOMPLETA" && Capturar("AS/FC").Resultado == "INCOMPLETA"
+        && Capturar("ZZ/FC/002/05102026/0016").Categoria == "No localizados", "Aceptó una entidad sin respaldo.");
+    Ver(Capturar("AS/AI/002/05102026/0016").Resultado == "EXCLUIDA", "Integró una falta administrativa.");
 });
 Environment.ExitCode = fallos == 0 ? 0 : 1;

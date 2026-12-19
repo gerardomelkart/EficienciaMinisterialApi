@@ -138,3 +138,7 @@ Pruebas locales de renovación y rechazo de otro identificador en SQL Server ais
 ## 2026-12-18 · Descargas históricas
 
 API sobre 840b564. Se conservan las declaraciones XML del previo y las fechas de enero y febrero de 1900 en la exportación. Advertencias reutiliza el Excel de validación regular y mantiene categoría, corporación y año en el detalle y el resultado. Pasaron 75 pruebas locales con .NET 10. Sin SQL ni cambios de frontend. Sin despliegue en QA o producción. Comprobar ambas descargas en Excel de escritorio al publicar.
+
+## 2026-12-18 · Entidad del histórico (base 34b192c4b914fb56614a636bbcdfe39a1acc46f3)
+
+Aplicar 024_prefijo_cdmx.sql después de 023. Solo se completa una entidad vacía con un prefijo inequívoco del catálogo y se conserva el original. No localizados identifica filas incompletas y se distingue de Pendientes RND. Pruebas locales con 76 verificaciones, SQL aislado y lectura de 66,267 filas. Pendiente validar en QA con RND.

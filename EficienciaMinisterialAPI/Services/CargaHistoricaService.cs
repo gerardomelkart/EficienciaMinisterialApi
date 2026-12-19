@@ -11,10 +11,10 @@ public sealed class CargaHistoricaService(HistoricoRepository historico, Catalog
         string nombre, byte[] archivo, Action<int,int,string> avance, CancellationToken cancelacion)
     {
         var hash = Convert.ToHexString(SHA256.HashData(archivo));
-        var (sinDato,hoy,lotesAnteriores) = await historico.ReglasAsync(hash);
+        var (sinDato,hoy,lotesAnteriores,prefijos) = await historico.ReglasAsync(hash);
         var opciones = await catalogos.ObtenerCapturaAsync();
         var periodos = await catalogos.ObtenerPeriodosAsync(new UsuarioInfo { Id = usuario, Rol = "SUPER_USUARIO" });
-        var filas = HistoricoExcel.Leer(archivo,limites,config.LimiteFilas,opciones,periodos,sinDato,hoy,cancelacion);
+        var filas = HistoricoExcel.Leer(archivo,limites,config.LimiteFilas,opciones,periodos,sinDato,hoy,cancelacion,prefijos);
         avance(0,filas.Count,"Revisando entregas y duplicados");
         var indice = new IndiceHistorico();
         var entregas = await historico.RevisarAsync(filas,indice);
