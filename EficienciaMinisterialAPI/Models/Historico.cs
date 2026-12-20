@@ -11,9 +11,9 @@ public sealed class FilaHistorica(int fila, OrigenHistorico original, byte[] hue
     public Guid Referencia { get; } = Guid.NewGuid();
     public OrigenHistorico Original { get; } = original;
     public byte[] Huella { get; } = huella;
-    public PeriodoInfo? Periodo { get; init; }
+    public PeriodoInfo? Periodo { get; set; }
     public string? Institucion { get; init; }
-    public RegistroCarga? Registro { get; init; }
+    public RegistroCarga? Registro { get; set; }
     public string Resultado { get; set; } = "INTEGRADA";
     public string Detalle { get; set; } = "";
     public string? Fuente { get; set; }
@@ -30,7 +30,7 @@ public sealed class FilaHistorica(int fila, OrigenHistorico original, byte[] hue
         ? EstadoCruce == "LOCALIZADO" ? "Localizadas en RND" : "Pendientes RND"
         : Resultado switch
         {
-            "INCOMPLETA" => "No localizados",
+            "INCOMPLETA" => "Datos insuficientes",
             "DUPLICADA" => "Duplicadas",
             "EXCLUIDA" => "Faltas administrativas",
             _ => Resultado

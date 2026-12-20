@@ -65,7 +65,7 @@ public sealed class HistoricoRepository(SqlConnectionFactory factory)
             """ + " " + Pendientes + " ORDER BY f.lote,f.fila")).AsList();
     }
 
-    public async Task<(HashSet<string> SinDato, DateTime Hoy, int Lotes, Dictionary<string,(byte Id,string Nombre)> Prefijos)> ReglasAsync(string hash)
+    public async Task<(HashSet<string> SinDato, DateTime Hoy, int Lotes, Dictionary<string,(byte Id,string Nombre)> Prefijos, Dictionary<string,string?> Equivalencias)> ReglasAsync(string hash)
     {
         await using var db = await factory.AbrirAsync();
         if(await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM primer_respondiente.historico_lote WHERE sha256=@hash",new { hash }) > 0)
@@ -84,8 +84,13 @@ public sealed class HistoricoRepository(SqlConnectionFactory factory)
             WHERE e.activo=1 AND e.permite_captura=1 AND LEN(p.codigo)=2
             GROUP BY p.codigo HAVING COUNT(DISTINCT e.id)=1
             """);
+        var alias = await db.QueryAsync<(string Valor,string? Fuero)>("""
+            SELECT a.valor,a.fuero FROM catalogo.equivalencia_historica a
+            LEFT JOIN catalogo.fuero f ON f.codigo=a.fuero WHERE a.fuero IS NULL OR f.activo=1
+            """);
         return (sinDato.Select(ReglasCruceRnd.Nombre).ToHashSet(),hoy,lotes,
-            prefijos.ToDictionary(p => p.Codigo.Trim(), p => (p.Id,p.Nombre), StringComparer.OrdinalIgnoreCase));
+            prefijos.ToDictionary(p => p.Codigo.Trim(), p => (p.Id,p.Nombre), StringComparer.OrdinalIgnoreCase),
+            alias.ToDictionary(a => ExcelCargaService.Normalizar(a.Valor), a => a.Fuero));
     }
 
     public async Task<List<EntregaHistorica>> RevisarAsync(List<FilaHistorica> filas, IndiceHistorico indice)

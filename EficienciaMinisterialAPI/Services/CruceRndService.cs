@@ -100,14 +100,14 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
             {
                 var original = ExcelCargaService.Normalizar(r.FolioRnd);
                 if(sinDato.Contains(ReglasCruceRnd.Nombre(original))) original = "";
-                var soloFolio = historico && (lote.Inicio == default || r.Entidad == 0);
+                var soloFolio = historico && lote.Inicio == default;
                 bool fuera = false;
-                var corregido = soloFolio || lote.Inicio == default ? "" : ReglasCruceRnd.CorregirFolio(original, r.FechaDetencion, lote.Inicio, lote.Fin,
+                var corregido = (historico && r.Entidad == 0) || lote.Inicio == default ? "" : ReglasCruceRnd.CorregirFolio(original, r.FechaDetencion, lote.Inicio, lote.Fin,
                     correcciones.GetValueOrDefault(r.Entidad), out fuera);
                 if(fuera) grupo.FueraDePeriodo.Add(r.Fila);
                 var nombre = ReglasCruceRnd.Nombre(r.NombreDetenido);
                 if(nombre.Count(char.IsAsciiLetter) < reglas.LetrasMinimas || sinDato.Contains(nombre)) nombre = "";
-                solicitudes.Add(new(r, original, corregido, nombre, soloFolio ? default : reglas.DesdeNombre(lote.Inicio, r.FechaDetencion), soloFolio));
+                solicitudes.Add(new(r, original, corregido, nombre, soloFolio ? default : reglas.DesdeNombre(lote.Inicio, r.FechaDetencion), soloFolio, historico && r.Entidad == 0 && !soloFolio));
             }
             foreach(var r in reservados[(lote.Inicio, lote.Fin)])
                 grupo.Asignacion.Reservar(r.Folio, ReglasCruceRnd.Nombre(r.Nombre), r.Fecha, r.Entidad);
@@ -321,7 +321,7 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
                     if(!asignacion.Localizados.TryGetValue(fila, out var enlace)) continue;
                     var porFolioInformado = enlace.Metodo is ReglasCruceRnd.Folio or ReglasCruceRnd.FolioCorregido;
                     var personas = porFolio[enlace.Folio]
-                        .Where(c => porFolioInformado || c.IdEntidad == s.Registro.Entidad)
+                        .Where(c => porFolioInformado || c.IdEntidad == s.Registro.Entidad || (s.RecuperarEntidad && !fa))
                         .Select(c => c.Persona).ToList();
                     if(personas.Count > 1)
                     {

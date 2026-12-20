@@ -821,7 +821,22 @@ Probar("El histórico deduce la entidad solo cuando está vacía y el folio es v
         && fila.Detalle.Contains("Aguascalientes"), "No conservó el origen y la entidad deducida.");
     Ver(Capturar(valido,"CDMX").Registro?.Entidad == 9, "Sobrescribió la entidad capturada.");
     Ver(Capturar(valido,"Ambigua").Resultado == "INCOMPLETA" && Capturar("AS/FC").Resultado == "INCOMPLETA"
-        && Capturar("ZZ/FC/002/05102026/0016").Categoria == "No localizados", "Aceptó una entidad sin respaldo.");
+        && Capturar("ZZ/FC/002/05102026/0016").Categoria == "Datos insuficientes", "Aceptó una entidad sin respaldo.");
     Ver(Capturar("AS/AI/002/05102026/0016").Resultado == "EXCLUIDA", "Integró una falta administrativa.");
+});
+Probar("Histórico sin entidad requiere nombre, día y detención únicos", () =>
+{
+    var solicitud = Solicitud(1,"Persona prueba",entidad:0) with { RecuperarEntidad = true };
+    bool Encuentra(params CandidatoRnd[] opciones)
+    {
+        var asignacion = new AsignacionRnd([solicitud],reglasRnd);
+        asignacion.PorNombreExacto(opciones,false);
+        return asignacion.Localizados.ContainsKey(1);
+    }
+    var candidato = new CandidatoRnd("F1",solicitud.Nombre,diaRnd,9);
+    Ver(Encuentra(candidato), "Falta coincidencia exacta");
+    Ver(!Encuentra(candidato,candidato with {Folio="F2",Entidad=1}), "Asignó una entidad ambigua");
+    Ver(!Encuentra(candidato with {Fecha=diaRnd.AddDays(1)}) && !Encuentra(candidato with {Entidad=0}),
+        "Recuperó datos sin corroboración");
 });
 Environment.ExitCode = fallos == 0 ? 0 : 1;

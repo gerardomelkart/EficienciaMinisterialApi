@@ -17,7 +17,8 @@ public static class HistoricoExcel
 
     public static List<FilaHistorica> Leer(byte[] archivo, LimitesCarga limites, int maximo, CatalogoCaptura catalogos,
         IEnumerable<PeriodoInfo> periodos, IReadOnlySet<string> sinDato, DateTime hoy, CancellationToken token = default,
-        IReadOnlyDictionary<string,(byte Id,string Nombre)>? prefijos = null)
+        IReadOnlyDictionary<string,(byte Id,string Nombre)>? prefijos = null,
+        IReadOnlyDictionary<string,string?>? equivalencias = null)
     {
         using var entrada = new MemoryStream(archivo);
         using(var zip = new ZipArchive(entrada, ZipArchiveMode.Read, true))
@@ -83,7 +84,9 @@ public static class HistoricoExcel
                 entidad = codigo.Id;
                 deducida = codigo.Nombre;
             }
-            bool largo = original.Folio.Length > 40 || folio.Length > 40 || nombre.Length > 300 || original.Autoridad.Length > 500;
+            bool leyenda = equivalencias != null && equivalencias.TryGetValue(Normalizar(original.Folio),out var valor) && valor == null;
+            if(leyenda) folio = "";
+            bool largo = (!leyenda && original.Folio.Length > 40) || folio.Length > 40 || nombre.Length > 300 || original.Autoridad.Length > 500;
             var motivos = new List<string>();
             var campos = new SortedSet<int>();
             void Avisar(int columna, string mensaje)
@@ -97,20 +100,18 @@ public static class HistoricoExcel
             else if(periodo == null) Avisar(2, "La fecha de detención no corresponde a una quincena habilitada.");
             if(entidad == 0) Avisar(5, string.IsNullOrWhiteSpace(original.Entidad) ? "Falta la entidad de detención." : "La entidad no figura en el catálogo ni en sus equivalencias.");
             if(folio.Length == 0 && nombre.Length == 0) Avisar(1, "Falta el folio o el nombre.");
-            if(fuero.Length == 0 && !string.IsNullOrWhiteSpace(original.Fuero)) Avisar(6, "Fuero fuera de catálogo.");
             if(folio.Length == 0 && nombre.Length == 0) campos.Add(4);
-            if(original.Folio.Length > 40 || folio.Length > 40) Avisar(1,"El folio supera 40 caracteres.");
+            if((!leyenda && original.Folio.Length > 40) || folio.Length > 40) Avisar(1,"El folio supera 40 caracteres.");
             if(nombre.Length > 300) Avisar(4,"El nombre supera 300 caracteres.");
             if(original.Autoridad.Length > 500) Avisar(3,"La autoridad supera 500 caracteres.");
-            for(int j = 0; j < 7; j++)
+            for(int j = 0; j < 6; j++)
                 if(celdas[j].DataType == XLDataType.Error) campos.Add(j);
-            if(celdas.Any(c => c.DataType == XLDataType.Error)) motivos.Add("Hay celdas con error de Excel.");
+            if(celdas.Take(6).Any(c => c.DataType == XLDataType.Error)) motivos.Add("Hay celdas con error de Excel.");
 
-            // Sin fecha o territorio sólo se admite consultar el folio como referencia.
-            // Esos valores ausentes nunca se escriben en registro ni habilitan el envío a Fiscalía.
-            var consulta = !largo && (folio.Length > 0 || (nombre.Length > 0 && periodo != null && entidad != 0))
+            // Sin fecha se necesita folio. Sin entidad se puede buscar por nombre y día exactos.
+            var consulta = !largo && (folio.Length > 0 || (nombre.Length > 0 && periodo != null))
                 ? new RegistroCarga(i, institucion ?? "", folio, fecha.GetValueOrDefault(), original.Autoridad.Trim(),
-                    nombre, entidad, fuero, original.Folio)
+                    nombre, entidad, fuero, leyenda ? null : original.Folio)
                 : null;
             var fila = new FilaHistorica(i, original, huella)
             {
@@ -119,6 +120,8 @@ public static class HistoricoExcel
             foreach(int j in campos)
                 fila.Campos.Add((Encabezados[j], j == 2 && fecha.HasValue ? dia.ToString("dd/MM/yyyy") : valores[j]));
             if(motivos.Count > 0) fila.Marcar("INCOMPLETA",string.Join(" ",motivos));
+            if(leyenda) fila.Marcar(fila.Resultado,"La leyenda del folio se interpreta como folio vacío.");
+
             if(deducida != null)
             {
                 fila.Marcar(fila.Resultado,$"Entidad obtenida del folio ({folio[..2]}): {deducida}.");

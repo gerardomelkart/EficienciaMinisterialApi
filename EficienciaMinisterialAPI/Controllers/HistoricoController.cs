@@ -88,7 +88,7 @@ public sealed class HistoricoController(HistoricoRepository datos, ProcesoHistor
                 var filas = previo.Filas.Where(f => f.Resultado == "INCOMPLETA")
                     .Select(f => f.Original with { Corrige = f.Referencia, Motivo = f.Detalle }).ToList();
                 if(filas.Count == 0) return NotFound();
-                return File(HistoricoExcel.Correcciones(filas),TipoExcel,"No_localizados.xlsx");
+                return File(HistoricoExcel.Correcciones(filas),TipoExcel,"Datos_insuficientes.xlsx");
             }
             return File(HistoricoExcel.Exportar(previo),TipoExcel,"PREVIO_Historico_RND.xlsx");
         }

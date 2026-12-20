@@ -2,7 +2,7 @@ using EficienciaMinisterialAPI.Models;
 
 namespace EficienciaMinisterialAPI.Services;
 
-public sealed record SolicitudRnd(RegistroCarga Registro, string Original, string Corregido, string Nombre, DateTime DesdeNombre = default, bool SoloFolio = false);
+public sealed record SolicitudRnd(RegistroCarga Registro, string Original, string Corregido, string Nombre, DateTime DesdeNombre = default, bool SoloFolio = false, bool RecuperarEntidad = false);
 public sealed record CandidatoRnd(string Folio, string Nombre, DateTime? Fecha, byte Entidad, DateTime Insercion = default);
 public sealed record EnlaceRnd(string Folio, string Metodo, bool OtraFecha);
 
@@ -57,6 +57,18 @@ public sealed class AsignacionRnd(IReadOnlyList<SolicitudRnd> solicitudes, Crite
         Aplicar(ReglasCruceRnd.Exacto, s =>
         {
             var porNombre = indice[s.Nombre].Where(c => c.Insercion >= s.DesdeNombre);
+            if(s.RecuperarEntidad)
+            {
+                if(administrativas) return [];
+                var exactos = porNombre.Where(c => c.Fecha?.Date == s.Registro.FechaDetencion.Date)
+                    .DistinctBy(c => (c.Folio,c.Entidad)).Take(2).ToArray();
+                if(exactos.Length == 1 && exactos[0].Entidad != 0)
+                    return [new Eleccion(s,exactos[0],0,0)];
+                Revisiones[s.Registro.Fila] = exactos.Length > 1
+                    ? "Hay varias detenciones con el mismo nombre y fecha. Se requiere la entidad."
+                    : "Sin coincidencia exacta de nombre y fecha con entidad identificable.";
+                return [];
+            }
             var opciones = porNombre.Where(c => c.Entidad == s.Registro.Entidad && c.Entidad != 0)
                 .Select(c => new Eleccion(s, c, 0, Dias(s, c))).ToArray();
             if(!administrativas)

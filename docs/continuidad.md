@@ -142,3 +142,7 @@ API sobre 840b564. Se conservan las declaraciones XML del previo y las fechas de
 ## 2026-12-18 · Entidad del histórico (base 34b192c4b914fb56614a636bbcdfe39a1acc46f3)
 
 Aplicar 024_prefijo_cdmx.sql después de 023. Solo se completa una entidad vacía con un prefijo inequívoco del catálogo y se conserva el original. No localizados identifica filas incompletas y se distingue de Pendientes RND. Pruebas locales con 76 verificaciones, SQL aislado y lectura de 66,267 filas. Pendiente validar en QA con RND.
+
+## 2026-12-20 · Recuperación de datos históricos
+
+Bases API b6a73a8, BD 3f1a9c3 y front 72f7916. Ejecutar 025_equivalencias_historico.sql después de 024. Probado dos veces en SQL Server aislado con datos ficticios, incluida confirmación. La entidad sin folio exige nombre y día exactos con resultado único. La fecha requiere un folio localizado y quincena habilitada. Fuero válido de origen, luego RND y finalmente equivalencias históricas. Los originales se conservan. Pasaron 77 verificaciones, compilación Angular y prueba local de filtros y descargas simuladas. Falta medir el cruce completo en QA.
