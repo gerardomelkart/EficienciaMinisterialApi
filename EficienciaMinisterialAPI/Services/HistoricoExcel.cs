@@ -160,12 +160,7 @@ public static class HistoricoExcel
 
     private static void Encabezado(IXLWorksheet hoja, int columnas)
     {
-        var cabecera = hoja.Range(1,1,1,columnas);
-        cabecera.Style.Fill.BackgroundColor = XLColor.FromHtml("#691C32");
-        cabecera.Style.Font.FontColor = XLColor.White;
-        cabecera.Style.Font.Bold = true;
-        hoja.Row(1).Height = 24;
-        hoja.SheetView.FreezeRows(1);
+        AplicarEstiloEncabezado(hoja, columnas);
         hoja.RangeUsed()!.SetAutoFilter();
     }
 

@@ -805,6 +805,9 @@ Probar("El histórico exporta advertencias y permite validar la plantilla antes 
     ok.EstadoCruce = "LOCALIZADO";
     using var libro = new XLWorkbook(new MemoryStream(HistoricoExcel.Advertencias([fila,ok])));
     var hoja = libro.Worksheet(1);
+    Ver(hoja.Tables.Single().Theme == XLTableTheme.None && hoja.Row(1).Height == 24 &&
+        hoja.Range("A1:F1").Cells().All(c => c.Style.Fill.BackgroundColor == XLColor.FromHtml("#691C32") &&
+            c.Style.Font.FontColor == XLColor.White && c.Style.Font.Bold), "El Excel de advertencias perdió el encabezado institucional.");
     Ver(hoja.LastRowUsed()!.RowNumber() == 2 && hoja.Name == "Validación" && hoja.Tables.Any() && hoja.Cell(2,3).GetString() == "Entidad de detención"
         && hoja.Cell(2,4).GetString() == "(vacío)", "Advertencia sin el campo o valor original.");
     Ver(LeerHistorico(HistoricoExcel.Correcciones([fila.Original with { Origen = "Carga 1 · fila 2" }]),origen:fila.Referencia).Single().Corrige == fila.Referencia,
