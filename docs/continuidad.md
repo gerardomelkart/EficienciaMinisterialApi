@@ -146,3 +146,7 @@ Aplicar 024_prefijo_cdmx.sql después de 023. Solo se completa una entidad vací
 ## 2026-12-20 · Recuperación de datos históricos
 
 Bases API b6a73a8, BD 3f1a9c3 y front 72f7916. Ejecutar 025_equivalencias_historico.sql después de 024. Probado dos veces en SQL Server aislado con datos ficticios, incluida confirmación. La entidad sin folio exige nombre y día exactos con resultado único. La fecha requiere un folio localizado y quincena habilitada. Fuero válido de origen, luego RND y finalmente equivalencias históricas. Los originales se conservan. Pasaron 77 verificaciones, compilación Angular y prueba local de filtros y descargas simuladas. Falta medir el cruce completo en QA.
+
+## 2026-12-22 · Folios históricos (base 5d7f30c)
+
+Sin migración adicional a 025. SQL Server aislado reprodujo 2627 con variantes de un folio que difieren por U+2060 en la clave anterior. El archivo completo pasó antes y después con RND simulado, por lo que falta confirmar la causa en QA. Pasaron la prueba de variantes, lectura y cruce local de 66,267 filas sin confirmar, y 77 verificaciones. Se registran códigos SQL sin datos de la detención.

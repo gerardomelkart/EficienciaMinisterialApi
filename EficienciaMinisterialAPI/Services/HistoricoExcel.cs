@@ -70,7 +70,8 @@ public static class HistoricoExcel
             if(fecha is DateTime d && d <= hoy)
                 periodo = calendario.GetValueOrDefault(new DateTime(d.Year, d.Month, d.Day <= 15 ? 1 : 16));
 
-            string folio = Normalizar(original.Folio);
+            var limpio = System.Text.RegularExpressions.Regex.Replace(original.Folio, @"\p{Cf}", "");
+            string folio = Normalizar(limpio);
             string nombre = original.Nombre.Trim();
             if(sinDato.Contains(ReglasCruceRnd.Nombre(folio)) || celdas[1].DataType == XLDataType.Error) folio = "";
             if(sinDato.Contains(ReglasCruceRnd.Nombre(nombre)) || celdas[4].DataType == XLDataType.Error) nombre = "";
@@ -120,6 +121,7 @@ public static class HistoricoExcel
             foreach(int j in campos)
                 fila.Campos.Add((Encabezados[j], j == 2 && fecha.HasValue ? dia.ToString("dd/MM/yyyy") : valores[j]));
             if(motivos.Count > 0) fila.Marcar("INCOMPLETA",string.Join(" ",motivos));
+            if(limpio != original.Folio) fila.Marcar(fila.Resultado,"Se retiraron caracteres invisibles del folio para el cruce.");
             if(leyenda) fila.Marcar(fila.Resultado,"La leyenda del folio se interpreta como folio vacío.");
 
             if(deducida != null)

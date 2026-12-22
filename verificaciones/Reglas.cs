@@ -816,6 +816,9 @@ Probar("El histórico deduce la entidad solo cuando está vacía y el folio es v
     FilaHistorica Capturar(string folio, string entidad = "") =>
         LeerHistorico(Libro(folio,"Prueba",entidad:entidad),prefijos:new() { ["AS"] = (1,"Aguascalientes") }).Single();
     const string valido = "AS/FC/002/05102026/0016";
+    var invisible = Capturar("\u2060" + valido);
+    Ver(invisible.Original.Folio == "\u2060" + valido && invisible.Registro?.FolioRnd == valido
+        && invisible.Registro.Entidad == 1 && invisible.Detalle.Contains("invisibles"), "Se perdió el original o no se limpió el folio.");
     var fila = Capturar(valido);
     Ver(fila.Registro?.Entidad == 1 && fila.Resultado == "INTEGRADA" && fila.Original.Entidad == ""
         && fila.Detalle.Contains("Aguascalientes"), "No conservó el origen y la entidad deducida.");

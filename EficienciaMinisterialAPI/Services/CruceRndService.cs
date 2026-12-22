@@ -225,8 +225,10 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
         var nombreSql = nombreIndexado ? "r.RND_NOMBRE_BUSQUEDA" : nombrePr;
         var admitido = fa ? "1=1" : "r.FOLIO_DETENIDO NOT LIKE '%/IA/%' AND r.FOLIO_DETENIDO NOT LIKE '%/AI/%'";
         const string colacion = "Latin1_General_100_CI_AI";
+        // La clave temporal debe distinguir las variantes que .NET conserva.
+        // Los JOIN con RND siguen usando la intercalación de búsqueda.
         await db.ExecuteAsync($"""
-            CREATE TABLE #folios (folio nvarchar(40) COLLATE {colacion} PRIMARY KEY);
+            CREATE TABLE #folios (folio nvarchar(40) COLLATE Latin1_General_100_BIN2 PRIMARY KEY);
             CREATE TABLE #nombres (nombre nvarchar(300) COLLATE {colacion} NOT NULL);
             CREATE INDEX IX_nombres ON #nombres(nombre);
             CREATE TABLE #entidades (valor nvarchar(240) COLLATE {colacion} NOT NULL, entidad tinyint NOT NULL);

@@ -160,6 +160,12 @@ public sealed class ProcesoHistorico(IServiceScopeFactory scopes, ILogger<Proces
                     "No se pudo leer el libro de Excel. Revise el archivo y la plantilla.",
                 _ => "No se pudo completar la validación o el cruce. No se guardó la carga. Revise las fuentes e intente de nuevo."
             };
+            if(ex is Microsoft.Data.SqlClient.SqlException sql)
+            {
+                foreach(Microsoft.Data.SqlClient.SqlError error in sql.Errors)
+                    logger.LogError("Histórico {Id} SQL {Numero}, estado {Estado}, clase {Clase}, línea {Linea}",
+                        t.Estado.Id,error.Number,error.State,error.Class,error.LineNumber);
+            }
             logger.LogError("Falló la validación histórica {Id} en {Etapa}: {Tipo}",t.Estado.Id,t.Estado.Mensaje,ex.GetType().Name);
             lock(puerta)
             {
