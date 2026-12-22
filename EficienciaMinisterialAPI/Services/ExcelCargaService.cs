@@ -51,24 +51,14 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
             fila++;
         }
         hoja.Column(3).Style.DateFormat.Format = "dd/mm/yyyy";
-        hoja.Range(1, 1, fila - 1, Encabezados.Length).CreateTable();
+        EstiloExcel.Tabla(hoja.Range(1, 1, fila - 1, Encabezados.Length));
         hoja.Columns().Width = 30;
         hoja.Column(4).Width = 50;
         hoja.Column(5).Width = 50;
-        hoja.SheetView.FreezeRows(1);
+        EstiloExcel.Encabezado(hoja, Encabezados.Length);
         using var salida = new MemoryStream();
         libro.SaveAs(salida);
         return salida.ToArray();
-    }
-
-    internal static void AplicarEstiloEncabezado(IXLWorksheet hoja, int columnas)
-    {
-        var cabecera = hoja.Range(1,1,1,columnas);
-        cabecera.Style.Fill.BackgroundColor = XLColor.FromHtml("#691C32");
-        cabecera.Style.Font.FontColor = XLColor.White;
-        cabecera.Style.Font.Bold = true;
-        hoja.Row(1).Height = 24;
-        hoja.SheetView.FreezeRows(1);
     }
 
     public static byte[] ExportarResultados(IReadOnlyList<IncidenciaValidacion> filas)
@@ -94,8 +84,8 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
             var cruce = fila.Cruce ?? "";
             hoja.Cell(indice + 2, 6).Value = cruce.Length > 32767 ? cruce[..32700] + " [Detalle truncado por el límite de Excel; consulte la pantalla]" : cruce;
         }
-        hoja.Range(1, 1, filas.Count + 1, columnas.Length).CreateTable().Theme = XLTableTheme.None;
-        AplicarEstiloEncabezado(hoja, columnas.Length);
+        EstiloExcel.Tabla(hoja.Range(1, 1, filas.Count + 1, columnas.Length));
+        EstiloExcel.Encabezado(hoja, columnas.Length);
         hoja.Column(1).Width = 18;
         hoja.Column(2).Width = 15;
         hoja.Column(3).Width = 32;

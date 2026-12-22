@@ -20,12 +20,8 @@ public static class PrevioCargaExcel
         hoja.Range(1,10,1,columnas.Length).Merge().FirstCell().Value = "Resultado del cruce con el Registro Nacional de Detenciones";
         hoja.Cell(2,1).InsertData(new[] { columnas });
         hoja.Cell(3,1).InsertData(filas.Select(Valores));
-        hoja.Range(1,1,2,9).Style.Fill.BackgroundColor = XLColor.FromHtml("#691C32");
-        hoja.Range(1,10,2,columnas.Length).Style.Fill.BackgroundColor = XLColor.FromHtml("#22594D");
-        var encabezado = hoja.Range(1,1,2,columnas.Length);
-        encabezado.Style.Font.Bold = true;
-        encabezado.Style.Font.FontColor = XLColor.White;
-        encabezado.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+        EstiloExcel.Banda(hoja.Range(1, 1, 2, 9), EstiloExcel.Guinda);
+        EstiloExcel.Banda(hoja.Range(1, 10, 2, columnas.Length), EstiloExcel.Verde);
         hoja.Rows(1,2).Height = 26;
         hoja.Columns(1,columnas.Length).Width = 25;
         foreach(var i in new[] { 4, 6, 7, 13, 14, 19, 20 }) hoja.Column(i).Width = 38;

@@ -164,3 +164,7 @@ Bases API cf380bf y Front be882a8. Sin cambios SQL adicionales a 026. La plantil
 ## 2026-12-22 · Colores de advertencias
 
 Base API 7a494bf. Encabezado compartido con Datos insuficientes en advertencias históricas y resultados de validación. Se conserva la tabla sin tema predeterminado. Verificaciones locales 78/78 incluyendo lectura de estilos del Excel generado. Sin cambios de BD ni Front. Pendiente publicación en QA.
+
+## 2026-12-22 · Estilo general de Excel
+
+Base API 089eb90. EstiloExcel centraliza los colores de encabezados, bandas y captura de todas las descargas. Sin cambios de Front ni SQL. Verificaciones locales 78/78 con lectura de colores de informes, descargas, errores y plantilla de Fiscalía. Pendiente revisión visual en QA.

@@ -66,7 +66,7 @@ public sealed class FiscaliasController(PlantillaFiscaliaService plantillas) : C
             hoja.Cell(i + 2, 2).Value = error.Campo;
             hoja.Cell(i + 2, 3).Value = error.Detalle;
         }
-        hoja.Row(1).Style.Font.Bold = true;
+        EstiloExcel.Encabezado(hoja, 3);
         hoja.Columns(1, 3).AdjustToContents();
         using var salida = new MemoryStream();
         libro.SaveAs(salida);

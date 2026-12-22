@@ -262,7 +262,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
             "ID de puesta a disposición", "Autoridad en RND", "Motivo de detención", "Tipo de detención"];
         var encabezados = Origen.Concat(Respuesta).Concat(camposRnd).ToArray();
         hoja.Range(1, ultimaRespuesta + 1, 1, encabezados.Length).Merge().Value = "REGISTRO NACIONAL DE DETENCIONES — DATOS PRECARGADOS";
-        hoja.Range(1, ultimaRespuesta + 1, 2, encabezados.Length).Style.Fill.BackgroundColor = XLColor.FromHtml("#785C36");
+        EstiloExcel.Banda(hoja.Range(1, ultimaRespuesta + 1, 2, encabezados.Length), EstiloExcel.Dorado);
         for(var i = 0; i < encabezados.Length; i++) hoja.Cell(2, i + 1).Value = encabezados[i];
         if(acumulada)
         {
@@ -298,13 +298,12 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
             numero++;
         }
         var ultima = Math.Max(3, numero - 1);
-        hoja.Range(1, 1, 2, Origen.Length).Style.Fill.BackgroundColor = XLColor.FromHtml("#691c32");
-        hoja.Range(1, 11, 2, ultimaRespuesta).Style.Fill.BackgroundColor = XLColor.FromHtml("#235b4e");
-        hoja.Range(1, 1, 2, encabezados.Length).Style.Font.FontColor = XLColor.White;
-        hoja.Range(1, 1, 2, encabezados.Length).Style.Font.Bold = true;
+        EstiloExcel.Banda(hoja.Range(1, 1, 2, Origen.Length), EstiloExcel.Guinda);
+        EstiloExcel.Banda(hoja.Range(1, 11, 2, ultimaRespuesta), EstiloExcel.Verde);
+        hoja.SheetView.FreezeRows(2);
         var captura = hoja.Range(3, 11, ultima, ultimaRespuesta);
-        captura.Style.Fill.BackgroundColor = XLColor.FromHtml("#eaf3ec");
-        var colorLinea = XLColor.FromHtml("#abc1b4");
+        captura.Style.Fill.BackgroundColor = EstiloExcel.Captura;
+        var colorLinea = EstiloExcel.Borde;
         captura.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
         captura.Style.Border.InsideBorderColor = colorLinea;
         captura.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
@@ -336,12 +335,13 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
             }
             col++;
         }
+        EstiloExcel.Encabezado(catalogos, col - 1);
         catalogos.Columns().Width = 65; catalogos.RangeUsed()!.Style.Alignment.WrapText = true;
         if(acumulada && !actualizaciones)
             for(var i = 0; i < filas.Count; i++)
             {
                 if(!filas[i].VersionFiscalia.HasValue) continue;
-                hoja.Range(i + 3, 11, i + 3, ultimaRespuesta).Style.Fill.BackgroundColor = XLColor.FromHtml("#e9edf1");
+                hoja.Range(i + 3, 11, i + 3, ultimaRespuesta).Style.Fill.BackgroundColor = EstiloExcel.Bloqueado;
             }
         var guia = libro.AddWorksheet("Instrucciones");
         string[] instrucciones = ["Plantilla de seguimiento de fiscalía", "Complete únicamente los campos verdes de Seguimiento. Conserve los datos reportados y todas las filas, incluso folios repetidos.", "Las fechas deben capturarse como fechas de Excel: dd/mm/aaaa. Seleccione los motivos y medidas en las listas de Catálogos.", "La plantilla incluye sólo entregas confirmadas y vigentes del periodo seleccionado, localizadas en RND y dentro del alcance territorial de su usuario. No incluye faltas administrativas ni registros no localizados o pendientes.", "Los datos originales se conservan como fueron reportados; el folio informado puede estar vacío aunque la persona haya sido localizada por nombre y fecha.", "Responda Sí o No para cada detención. Si no se recibió, deje vacías las etapas del proceso. Si se recibió, responda las preguntas y motivos de la etapa aplicable. Para registrar varias medidas, separe las opciones con punto y coma. Guarde el Excel y seleccione Validar respuestas en el sistema."];
@@ -356,6 +356,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
             "Conserve los datos de origen y las referencias de la plantilla. Separe las medidas cautelares con punto y coma."
         ];
         for(var j = 0; j < instrucciones.Length; j++) guia.Cell(j + 1, 1).Value = instrucciones[j];
+        EstiloExcel.Encabezado(guia, 1, 30);
         guia.Column(1).Width = 110; guia.Column(1).Style.Alignment.WrapText = true;
         for(var j = 1; j <= instrucciones.Length; j++) guia.Row(j).Height = j == 1 ? 30 : 60;
         using var salida = new MemoryStream(); libro.SaveAs(salida); return salida.ToArray();

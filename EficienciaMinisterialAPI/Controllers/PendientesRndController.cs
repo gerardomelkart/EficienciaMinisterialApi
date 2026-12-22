@@ -72,7 +72,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
         }
         hoja.Column(4).Style.DateFormat.Format = "dd/mm/yyyy";
         hoja.Column(5).Hide();
-        hoja.Row(1).Style.Font.Bold = true;
+        EstiloExcel.Encabezado(hoja, 6);
         hoja.Columns(1, 4).Width = 26;
         hoja.Column(3).Width = 46;
         hoja.Column(6).Width = 36;
@@ -87,7 +87,6 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
             validacion.ShowErrorMessage = false; // La API también admite los alias del catálogo.
             lista.Hide();
         }
-        hoja.SheetView.FreezeRows(1);
         using var salida = new MemoryStream();
         libro.SaveAs(salida);
         return File(salida.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

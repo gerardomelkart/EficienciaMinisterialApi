@@ -24,16 +24,12 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
         {
             hoja.Cell(1, i + 1).Value = ExcelCargaService.CampoLegible(ExcelCargaService.Encabezados[i]);
         }
-        hoja.Range("A1:G1").Style.Fill.BackgroundColor = XLColor.FromHtml("#691c32");
-        hoja.Range("A1:G1").Style.Font.FontColor = XLColor.White;
-        hoja.Range("A1:G1").Style.Font.Bold = true;
+        EstiloExcel.Encabezado(hoja, 7, 45);
         hoja.Range("A1:G1").Style.Alignment.WrapText = true;
-        hoja.Row(1).Height = 45;
         hoja.Columns().Width = 28;
         hoja.Column(4).Width = 45;
         hoja.Column(5).Width = 40;
         hoja.Column(3).Style.DateFormat.Format = "yyyy-mm-dd";
-        hoja.SheetView.FreezeRows(1);
         var diccionario = libro.AddWorksheet("Diccionario");
         diccionario.Cell(1, 1).Value = "Campo";
         diccionario.Cell(1, 2).Value = "Regla de esta entrega";
@@ -43,6 +39,7 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
             diccionario.Cell(i + 2, 1).Value = ExcelCargaService.CampoLegible(ExcelCargaService.Encabezados[i]);
             diccionario.Cell(i + 2, 2).Value = reglas[i];
         }
+        EstiloExcel.Encabezado(diccionario, 2);
         diccionario.Column(1).Width = 48;
         diccionario.Column(2).Width = 90;
         diccionario.Columns().Style.Alignment.WrapText = true;
@@ -65,7 +62,7 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
         AgregarCatalogo("ENTIDAD_DETENCION", catalogo.Entidades);
         AgregarCatalogo("TIPO_FUERO", catalogo.Fueros);
         referencia.Columns().Width = 38;
-        referencia.SheetView.FreezeRows(1);
+        EstiloExcel.Encabezado(referencia, 3);
         using var memoria = new MemoryStream();
         libro.SaveAs(memoria);
         return File(memoria.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Plantilla_PrimerRespondiente.xlsx");

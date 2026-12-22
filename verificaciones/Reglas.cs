@@ -13,6 +13,12 @@ void Probar(string nombre, Action accion)
     catch(Exception e) { fallos++; Console.WriteLine("ERROR " + nombre + ": " + e.Message); }
 }
 void Ver(bool valor, string mensaje) { if(!valor) throw new Exception(mensaje); }
+void VerColor(IXLCell celda, string color = "#691C32")
+{
+    Ver(celda.Style.Fill.BackgroundColor == XLColor.FromHtml(color) &&
+        celda.Style.Font.FontColor == XLColor.White && celda.Style.Font.Bold,
+        $"Color incorrecto en {celda.Worksheet.Name} {celda.Address}");
+}
 Probar("Fiscalía acumulada conserva blancos, valida la bandera y rechaza revisiones vencidas", () =>
 {
     var fecha = new DateTime(2026, 10, 1);
@@ -384,6 +390,11 @@ Probar("Reporte PR Excel incluye resumen y detalle y conserva textos sin fórmul
         using var individual = new XLWorkbook(new MemoryStream(InformePrimerRespondienteExcel.Crear(informe, tabla)));
         Ver(individual.Worksheets.Count == 1 && individual.Worksheet(1).Name.Equals(tabla, StringComparison.OrdinalIgnoreCase), "Descarga individual contiene otra tabla");
     }
+    foreach(var pagina in libro.Worksheets)
+    {
+        VerColor(pagina.Cell(1, 1));
+        Ver(pagina.Tables.Single().Theme == XLTableTheme.None, "Tema predeterminado en informe");
+    }
     Ver(libro.Worksheet("Registros").Cell(2, 7).GetString() == "=1+1" && !libro.Worksheet("Registros").Cell(2, 7).HasFormula, "Nombre interpretado como fórmula");
     Ver(libro.Worksheet("Registros").Cell(2, 6).GetDateTime() == new DateTime(2025, 6, 1), "No debe cambiar fecha de detención al periodo de entrega");
     Ver(libro.Worksheet("Registros").Cell(2, 12).GetString() == "SI", "Falta bandera de duplicado");
@@ -408,6 +419,11 @@ Probar("Plantilla fiscalía conserva filas y deja seguimiento vacío con listas 
         FolioRnd = "", FolioEntrega = "EM-PR-2026-1", NombreDetenido = "=1+1", FechaDetencion = new(2026, 9, 30) };
     using var libro = new XLWorkbook(new MemoryStream(PlantillaFiscaliaService.Crear([registro, registro], [new() { Grupo = "MEDIDA_CAUTELAR", Descripcion = "Prueba" }])));
     var hoja = libro.Worksheet("Seguimiento");
+    VerColor(hoja.Cell(2, 1));
+    VerColor(hoja.Cell(2, 11), "#22594D");
+    VerColor(hoja.Cell(2, 26), "#785C36");
+    VerColor(libro.Worksheet("Catálogos").Cell(1, 1));
+    VerColor(libro.Worksheet("Instrucciones").Cell(1, 1));
     Ver(hoja.LastRowUsed()!.RowNumber() == 4, "Se perdieron filas repetidas");
     Ver(hoja.Cell(3, 7).GetString() == "=1+1" && !hoja.Cell(3, 7).HasFormula, "Texto convertido a fórmula");
     Ver(hoja.Cell(3, 6).GetDateTime() == new DateTime(2026, 9, 30), "Fecha original alterada");
@@ -714,6 +730,8 @@ Probar("Excel de datos se reconstruye sin binarios guardados", () =>
 {
     using var memoria = new MemoryStream(ExcelCargaService.GenerarArchivo([new("SSPC", "BC/FC/004/05102026/0068", new DateTime(2026, 10, 5), "Autoridad", "Persona de prueba", "CIUDAD DE MEXICO", "Fuero común")]));
     using var libro = new XLWorkbook(memoria);
+    Ver(libro.Worksheet(1).Tables.Single().Theme == XLTableTheme.None, "Estilo de tabla predeterminado en descarga");
+    VerColor(libro.Worksheet(1).Cell(1, 1));
     Ver(libro.Worksheet(1).Cell(1, 7).GetString() == "Tipo de fuero" && libro.Worksheet(1).Cell(1, 8).IsEmpty(), "Encabezados incorrectos");
     Ver(libro.Worksheet(1).Cell(2, 3).GetDateTime() == new DateTime(2026, 10, 5), "Fecha reconstruida como texto");
     Ver(libro.Worksheet(1).Cell(2, 5).GetString() == "Persona de prueba", "Se perdió el dato persistido");

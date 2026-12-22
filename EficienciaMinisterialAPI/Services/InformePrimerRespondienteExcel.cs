@@ -54,14 +54,10 @@ public static class InformePrimerRespondienteExcel
         foreach(var col in new[] { 1, 2, 6, 13 }) detalle.Column(col).Style.DateFormat.Format = "dd/MM/yyyy";
         foreach(var hoja in libro.Worksheets)
         {
-            hoja.SheetView.FreezeRows(1);
-            hoja.Row(1).Style.Fill.BackgroundColor = XLColor.FromHtml("#691c32");
-            hoja.Row(1).Style.Font.FontColor = XLColor.White;
-            hoja.Row(1).Style.Font.Bold = true;
-            hoja.Row(1).Height = 45;
+            EstiloExcel.Encabezado(hoja, hoja.LastColumnUsed()!.ColumnNumber(), 45);
             hoja.Row(1).Style.Alignment.WrapText = true;
             hoja.Columns().Width = 26;
-            if(hoja.LastRowUsed()!.RowNumber() > 1) hoja.RangeUsed()!.CreateTable();
+            if(hoja.LastRowUsed()!.RowNumber() > 1) EstiloExcel.Tabla(hoja.RangeUsed()!);
         }
         detalle.Column(7).Width = 44; detalle.Column(9).Width = 45;
         if(tabla == "resumen") libro.Worksheets.Delete("Registros");

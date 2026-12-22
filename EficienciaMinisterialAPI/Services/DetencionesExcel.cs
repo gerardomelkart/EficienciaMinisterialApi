@@ -106,16 +106,11 @@ public static class DetencionesExcel
         var hoja = libro.AddWorksheet("Detenciones");
         hoja.Cell(1, 1).InsertData(new[] { Columnas });
         if(filas.Count > 0) hoja.Cell(2, 1).InsertData(filas);
-        var encabezado = hoja.Range(1, 1, 1, Columnas.Length);
-        encabezado.Style.Fill.BackgroundColor = XLColor.FromHtml("#691C32");
-        encabezado.Style.Font.FontColor = XLColor.White;
-        encabezado.Style.Font.Bold = true;
-        encabezado.Style.Alignment.WrapText = true;
-        hoja.Row(1).Height = 32;
+        EstiloExcel.Encabezado(hoja, Columnas.Length, 32);
+        hoja.Range(1, 1, 1, Columnas.Length).Style.Alignment.WrapText = true;
         hoja.Columns(1, Columnas.Length).Width = 23;
         foreach(var columna in new[] { 4, 5, 8, 22, 25, 26, 27, 29, 30 }) hoja.Column(columna).Width = 38;
         foreach(var columna in new[] { 3, 16, 18 }) hoja.Column(columna).Style.DateFormat.Format = "dd/mm/yyyy";
-        hoja.SheetView.FreezeRows(1);
         hoja.Range(1, 1, filas.Count + 1, Columnas.Length).SetAutoFilter();
         using var salida = new MemoryStream();
         libro.SaveAs(salida);

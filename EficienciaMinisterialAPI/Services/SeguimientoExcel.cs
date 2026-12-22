@@ -27,21 +27,17 @@ internal static class SeguimientoExcel
         var hoja=libro.AddWorksheet("Seguimiento ministerial");
         hoja.Cell(2,1).InsertData(new[]{Columnas});
         if (filas.Count > 0) hoja.Cell(3,1).InsertData(filas);
-        void Encabezado(int desde, int hasta, string titulo, string color)
+        void Encabezado(int desde, int hasta, string titulo, XLColor color)
         {
             var banda = hoja.Range(1, desde, 1, hasta);
             if (desde < hasta) banda.Merge();
             banda.FirstCell().Value = titulo;
-            var estilo = hoja.Range(1, desde, 2, hasta).Style;
-            estilo.Fill.BackgroundColor = XLColor.FromHtml(color);
-            estilo.Font.FontColor = XLColor.White;
-            estilo.Font.Bold = true;
-            estilo.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+            EstiloExcel.Banda(hoja.Range(1, desde, 2, hasta), color);
         }
-        Encabezado(1, 6, "Información reportada por primer respondiente", "#621132");
-        Encabezado(7, 17, "Registro Nacional de Detenciones", "#B38E5D");
-        Encabezado(18, 32, "Seguimiento de Fiscalía", "#285C4D");
-        Encabezado(33, Columnas.Length, "Control de entregas", "#454545");
+        Encabezado(1, 6, "Información reportada por primer respondiente", EstiloExcel.Guinda);
+        Encabezado(7, 17, "Registro Nacional de Detenciones", EstiloExcel.Dorado);
+        Encabezado(18, 32, "Seguimiento de Fiscalía", EstiloExcel.Verde);
+        Encabezado(33, Columnas.Length, "Control de entregas", EstiloExcel.Control);
         hoja.Range(3,3, Math.Max(3, filas.Count+2),17).Style.Alignment.WrapText = true;
         hoja.Row(1).Height = 26;
         hoja.Row(2).Height = 32;
@@ -87,11 +83,10 @@ internal static class SeguimientoExcel
             ["Comentarios", "Comentarios", "Texto", "Comentarios adicionales o aclaraciones de la Fiscalía/Procuraduría General de Justicia Estatal a la búsqueda de la persona registrada en el RND en sus bases de datos internas."]
         ];
         diccionario.Cell(1,1).InsertData(definiciones);
-        diccionario.Row(1).Style.Font.Bold = true;
+        EstiloExcel.Encabezado(diccionario, 4);
         diccionario.Columns(1,3).Width = 32;
         diccionario.Column(4).Width = 90;
         diccionario.RangeUsed()!.Style.Alignment.WrapText = true;
-        diccionario.SheetView.FreezeRows(1);
         using var salida=new MemoryStream();
         libro.SaveAs(salida);
         return salida.ToArray();

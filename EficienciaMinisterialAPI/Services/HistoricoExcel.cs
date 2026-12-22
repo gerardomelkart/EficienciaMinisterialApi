@@ -160,7 +160,7 @@ public static class HistoricoExcel
 
     private static void Encabezado(IXLWorksheet hoja, int columnas)
     {
-        AplicarEstiloEncabezado(hoja, columnas);
+        EstiloExcel.Encabezado(hoja, columnas);
         hoja.RangeUsed()!.SetAutoFilter();
     }
 
@@ -219,7 +219,7 @@ public static class HistoricoExcel
         foreach(int i in new[]{4,10,11,21}) hoja.Column(i).Style.DateFormat.Format = "dd/mm/yyyy";
         foreach(int i in new[]{5,6,14,20}) hoja.Column(i).Width = 54;
         Encabezado(hoja,columnas.Length);
-        hoja.Range(1,15,1,columnas.Length).Style.Fill.BackgroundColor = XLColor.FromHtml("#22594D");
+        EstiloExcel.Banda(hoja.Range(1, 15, 1, columnas.Length), EstiloExcel.Verde);
         using var salida = new MemoryStream();
         libro.SaveAs(salida);
         // ClosedXML construye la cabecera y los estilos. Escribir una fila a la vez evita

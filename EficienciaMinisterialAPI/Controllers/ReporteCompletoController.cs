@@ -91,13 +91,9 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
             g.Key.Corporacion, g.Key.Entidad, g.Key.Municipio, g.Key.Fecha,
             g.Key.Fecha.Year, g.Key.Fecha.Month, g.Key.Fecha.Day, "Detenciones", "Detenidos", g.Count()
         }));
-        var encabezado = hoja.Range(1, 1, 1, titulos.Length);
-        encabezado.Style.Fill.BackgroundColor = XLColor.FromHtml("#691C32");
-        encabezado.Style.Font.FontColor = XLColor.White;
-        encabezado.Style.Font.Bold = true;
+        EstiloExcel.Encabezado(hoja, titulos.Length);
         hoja.Column(4).Style.DateFormat.Format = "dd/mm/yyyy";
         hoja.Columns(1, titulos.Length).AdjustToContents();
-        hoja.SheetView.FreezeRows(1);
         hoja.Range(1, 1, resumen.Count + 1, titulos.Length).SetAutoFilter();
 
         using var salida = new MemoryStream();
