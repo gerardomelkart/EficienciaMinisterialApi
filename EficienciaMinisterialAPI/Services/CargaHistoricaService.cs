@@ -68,11 +68,18 @@ public sealed class CargaHistoricaService(HistoricoRepository historico, Catalog
             var codigo = fueros.GetValueOrDefault(valor) ?? fueros.GetValueOrDefault($"FUERO {valor}");
             var elegido = codigo ?? alias ?? "";
             f.Registro = f.Registro! with { TipoFuero = elegido };
-            if(clave.Length > 0) f.Campos.Add((ExcelCargaService.Encabezados[6],f.Original.Fuero));
-            if(codigo != null) f.Marcar(f.Resultado,$"Fuero obtenido del RND ({codigo})." +
-                (alias != null && alias != codigo ? $" Difiere de la equivalencia {alias}." : ""));
-            else if(alias != null) f.Marcar(f.Resultado,$"Fuero por equivalencia ({alias}).");
-            else if(clave.Length > 0) f.Marcar(f.Resultado,"Fuero sin identificar. Se guarda vacío.");
+            if(codigo != null) f.Anotar($"Fuero obtenido del RND ({codigo}).");
+            else if(alias != null) f.Anotar($"Fuero por equivalencia ({alias}).");
+            if(alias != null && codigo != null && alias != codigo)
+            {
+                f.Campos.Add((ExcelCargaService.Encabezados[6],f.Original.Fuero));
+                f.Marcar(f.Resultado,$"El fuero informado ({alias}) difiere del RND ({codigo}). Verifique el fuero.");
+            }
+            else if(clave.Length > 0 && elegido.Length == 0)
+            {
+                f.Campos.Add((ExcelCargaService.Encabezados[6],f.Original.Fuero));
+                f.Marcar(f.Resultado,"Fuero sin identificar. Se guarda vacío.");
+            }
         }
         return new(id,usuario,config.Version,nombre,hash,filas,entregas,lotesAnteriores,numero);
     }
@@ -101,9 +108,11 @@ public sealed class CargaHistoricaService(HistoricoRepository historico, Catalog
             if(c.Metodo != ReglasCruceRnd.Folio && (c.Metodo != ReglasCruceRnd.Exacto ||
                 ReglasCruceRnd.Nombre(c.NombrePr) != ReglasCruceRnd.Nombre(r.NombreDetenido))) return;
         }
-        f.Detalle = $"Datos de origen. {f.Detalle}";
-        if(f.Periodo == null) f.Marcar("INTEGRADA",$"Fecha obtenida del RND ({dia:dd/MM/yyyy}).");
-        if(r.Entidad == 0) f.Marcar("INTEGRADA",$"Entidad obtenida del RND ({c.Entidad}).");
+        f.Detalle = "";
+        f.Campos.Clear();
+        f.Resultado = "INTEGRADA";
+        if(f.Periodo == null) f.Anotar($"Fecha obtenida del RND ({dia:dd/MM/yyyy}).");
+        if(r.Entidad == 0) f.Anotar($"Entidad obtenida del RND ({c.Entidad}).");
         f.Periodo = periodo;
         f.Registro = r with { FechaDetencion = dia, Entidad = entidad };
         f.Consultado = null;

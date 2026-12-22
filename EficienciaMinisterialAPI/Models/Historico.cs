@@ -35,6 +35,12 @@ public sealed class FilaHistorica(int fila, OrigenHistorico original, byte[] hue
             "EXCLUIDA" => "Faltas administrativas",
             _ => Resultado
         };
+    public string Ajustes { get; private set; } = "";
+    public void Anotar(string texto)
+    {
+        Ajustes = Ajustes.Length == 0 ? texto : $"{Ajustes} {texto}";
+    }
+
     public bool TieneAviso => Resultado != "INTEGRADA" || EstadoCruce != "LOCALIZADO" || Detalle.Length > 0;
 
     public void Marcar(string resultado, string detalle)

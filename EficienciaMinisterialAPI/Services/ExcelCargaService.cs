@@ -168,7 +168,6 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
             errores.Add(new(0, "ARCHIVO", $"Máximo técnico de {maximoFilas:N0} filas por archivo."));
             return (registros, errores, avisos);
         }
-        var folios = new HashSet<string>();
         for(var fila = 2; fila <= ultima; fila++)
         {
             if(Enumerable.Range(1, cantidadColumnas).All(c => hoja.Cell(fila, c).IsEmpty()))
@@ -211,16 +210,6 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
                 errores.Add(new(fila, "FOLIO_RND", "No se admiten folios de faltas administrativas IA/AI."));
             }
             var partes = folio.Split('/');
-            if(!Regex.IsMatch(folio, @"^[A-Z]{2}/(FC|FF)/[0-9]{3}/[0-9]{8}/[0-9]{4}$")
-                || partes.Length != 5
-                || !DateTime.TryParseExact(partes.ElementAtOrDefault(3), "ddMMyyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
-            {
-                avisos.Add(new(fila, "FOLIO_RND", "El folio requiere revisión. Se intentará corregirlo y, si hace falta, buscar por nombre.", hoja.Cell(fila, 2).GetString()));
-            }
-            if(folio.Length > 0 && !folios.Add(folio))
-            {
-                avisos.Add(new(fila, "FOLIO_RND", "Folio repetido dentro del archivo; se conservan todas las filas para el seguimiento por persona.", hoja.Cell(fila, 2).GetString()));
-            }
             var fechaValida = LeerFecha(hoja.Cell(fila, 3), out var fecha);
             if(!fechaValida)
             {
@@ -231,7 +220,6 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
             {
                 entidad = codigo.Id;
                 entidadValida = true;
-                avisos.Add(new(fila,Encabezados[5],$"Entidad obtenida del folio. {codigo.Nombre}.","(vacío)"));
             }
             if(!entidadValida)
             {
@@ -276,10 +264,6 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
         if(registros.Count == 0 && errores.Count == 0)
         {
             errores.Add(new(0, "ARCHIVO", "El archivo no contiene registros."));
-        }
-        if(registros.Count > 0)
-        {
-            avisos.Add(new(0, "", "La entrega quedará pendiente de cruce con RND. Los registros no se enviarán a fiscalías hasta completar ese cruce."));
         }
         return (registros, errores, avisos);
     }

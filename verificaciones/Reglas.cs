@@ -646,10 +646,10 @@ Probar("Error conserva el valor original sin normalizar", () =>
     var bytes = CambiarCelda(Libro("", "Persona de prueba"), 2, 7, "  FUERON COMUN  ");
     Ver(Leer(bytes, usuario, catalogo).Errores.Single(e => e.Campo == "TIPO_FUERO").Valor == "  FUERON COMUN  ", "Se perdió el valor original");
 });
-Probar("Observación conserva campo y folio original", () =>
+Probar("No se anticipan advertencias antes del resultado de RND", () =>
 {
     var resultado = Leer(Libro("folio a revisar", "Persona de prueba"), usuario, catalogo);
-    Ver(resultado.Avisos.Any(a => a.Fila == 2 && a.Campo == "FOLIO_RND" && a.Valor == "folio a revisar"), "Se perdió el contexto del aviso");
+    Ver(resultado.Avisos.Count == 0 && resultado.Registros.Count == 1, "Se anticipó el resultado del cruce");
 });
 Probar("Excel exporta el valor original como texto", () =>
 {
@@ -748,7 +748,7 @@ Probar("El histórico conserva las referencias e informa por qué no se integran
     using var libro = new XLWorkbook(new MemoryStream(bytes));
     Ver(libro.Worksheet(1).Cell(2,9).GetString() == origen.Motivo, "Falta el motivo");
     var fila = LeerHistorico(bytes,origen:referencia).Single();
-    Ver(libro.Worksheet(1).Cell(2,8).GetString()=="Carga 1 · fila 2","Referencia ilegible");
+    Ver(libro.Worksheet(1).Cell(2,8).GetString()=="2" && libro.Worksheet(1).Column(10).IsHidden,"Referencia ilegible");
     Ver(fila.Resultado == "INCOMPLETA" && fila.Periodo == null && fila.Registro == null &&
         fila.Original.Corrige == referencia, "Perdió la referencia o inventó fecha");
     var corregida = LeerHistorico(HistoricoExcel.Correcciones([origen with { Fecha = new DateTime(2026,10,1) }]),origen:referencia).Single();
@@ -776,6 +776,11 @@ Probar("El histórico distingue personas, días y corporaciones y omite detencio
 Probar("El resumen histórico distingue pendientes de RND y correcciones de origen", () =>
 {
     var filas = LeerHistorico(Libro("", "Prueba", dos:true));
+    filas[0].EstadoCruce = "LOCALIZADO";
+    filas[0].Anotar("Entidad obtenida del folio.");
+    Ver(!filas[0].TieneAviso, "Un ajuste automático se mostró como advertencia");
+    filas[0].Marcar("INTEGRADA","El nombre coincide con otra fecha.");
+    Ver(filas[0].TieneAviso, "Se ocultó la discrepancia junto con el ajuste");
     filas[0].EstadoCruce = "POR_REVISAR";
     filas[1].Marcar("INCOMPLETA","En corrección");
     filas[1].EstadoCruce = "LOCALIZADO";
@@ -819,10 +824,10 @@ Probar("El histórico deduce la entidad solo cuando está vacía y el folio es v
     const string valido = "AS/FC/002/05102026/0016";
     var invisible = Capturar("\u2060" + valido);
     Ver(invisible.Original.Folio == "\u2060" + valido && invisible.Registro?.FolioRnd == valido
-        && invisible.Registro.Entidad == 1 && invisible.Detalle.Contains("invisibles"), "Se perdió el original o no se limpió el folio.");
+        && invisible.Registro.Entidad == 1 && invisible.Ajustes.Contains("invisibles"), "Se perdió el original o no se limpió el folio.");
     var fila = Capturar(valido);
     Ver(fila.Registro?.Entidad == 1 && fila.Resultado == "INTEGRADA" && fila.Original.Entidad == ""
-        && fila.Detalle.Contains("Aguascalientes"), "No conservó el origen y la entidad deducida.");
+        && fila.Ajustes.Contains("Aguascalientes"), "No conservó el origen y la entidad deducida.");
     Ver(Capturar(valido,"CDMX").Registro?.Entidad == 9, "Sobrescribió la entidad capturada.");
     Ver(Capturar(valido,"Ambigua").Resultado == "INCOMPLETA" && Capturar("AS/FC").Resultado == "INCOMPLETA"
         && Capturar("ZZ/FC/002/05102026/0016").Categoria == "Datos insuficientes", "Aceptó una entidad sin respaldo.");

@@ -156,3 +156,7 @@ Sin migración adicional a 025. SQL Server aislado reprodujo 2627 con variantes 
 Bases API 80fe0df, Front c205731 y BD a250a5e. Ejecutar 026_numero_carga_historica.sql después de 025 antes de actualizar API y Front. El usuario SQL de la API requiere acceso para obtener el siguiente número de la secuencia. Se aceptan plantillas anteriores. La entidad vacía se deduce del folio en los tres flujos. En RND normal el nombre exacto usa la ventana de inserción, sin exigir la misma fecha de detención ni entidad. Se mantienen los filtros del cruce aproximado y fonético.
 
 Pruebas locales con 78 verificaciones correctas. SQL Server aislado con datos sintéticos, migración repetida y corrección por carga y fila. Compilación Angular con dependencias existentes y aviso de tamaño. Navegación con API simulada. Pendiente validar en QA con el histórico real.
+
+## 2026-12-22 · Fila original y advertencias
+
+Bases API cf380bf y Front be882a8. Sin cambios SQL adicionales a 026. La plantilla de correcciones muestra el número de fila y conserva la referencia en una columna oculta dentro del filtro. Se aceptan ambos formatos anteriores. Los ajustes automáticos se consultan en el previo. Se conservan las discrepancias, pendientes y exclusiones. La carga ordinaria espera el resultado del cruce antes de avisar por un folio. Pendientes RND y Fiscalía conservan sus validaciones. Pruebas locales de reglas 78/78 y compilación Angular con aviso de tamaño. Pendiente validación en QA.
