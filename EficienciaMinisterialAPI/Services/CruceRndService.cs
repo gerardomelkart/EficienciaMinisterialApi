@@ -41,12 +41,6 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
             };
             if(Faltas == null) return resultado;
             foreach(var (fila, motivo) in Faltas.Asignacion.Revisiones) resultado.Revisiones[fila] = motivo;
-            // Un homónimo de otra entidad no debe ocultar una falta administrativa de la entidad reportada.
-            foreach(var fila in Asignacion.EntidadesSinConfirmar)
-            {
-                if(!Faltas.Filas.ContainsKey(fila))
-                    resultado.Revisiones.TryAdd(fila, "Por revisar. El nombre coincide en RND, pero no se pudo confirmar la entidad de detención reportada. Revisa la entidad y el folio.");
-            }
             resultado.NombresConOtraFecha.UnionWith(Faltas.Asignacion.AvisosFa);
             return resultado with { TablaFa = tablaFa, Administrativas = Faltas.Filas };
         }
@@ -107,7 +101,7 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
                 if(fuera) grupo.FueraDePeriodo.Add(r.Fila);
                 var nombre = ReglasCruceRnd.Nombre(r.NombreDetenido);
                 if(nombre.Count(char.IsAsciiLetter) < reglas.LetrasMinimas || sinDato.Contains(nombre)) nombre = "";
-                solicitudes.Add(new(r, original, corregido, nombre, soloFolio ? default : reglas.DesdeNombre(lote.Inicio, r.FechaDetencion), soloFolio, historico && r.Entidad == 0 && !soloFolio));
+                solicitudes.Add(new(r, original, corregido, nombre, soloFolio ? default : reglas.DesdeNombre(historico ? reglas.InicioHistorico : lote.Inicio, r.FechaDetencion), soloFolio));
             }
             foreach(var r in reservados[(lote.Inicio, lote.Fin)])
                 grupo.Asignacion.Reservar(r.Folio, ReglasCruceRnd.Nombre(r.Nombre), r.Fecha, r.Entidad);
@@ -323,7 +317,7 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
                     if(!asignacion.Localizados.TryGetValue(fila, out var enlace)) continue;
                     var porFolioInformado = enlace.Metodo is ReglasCruceRnd.Folio or ReglasCruceRnd.FolioCorregido;
                     var personas = porFolio[enlace.Folio]
-                        .Where(c => porFolioInformado || c.IdEntidad == s.Registro.Entidad || (s.RecuperarEntidad && !fa))
+                        .Where(c => porFolioInformado || c.IdEntidad == s.Registro.Entidad || (!fa && enlace.Metodo == ReglasCruceRnd.Exacto))
                         .Select(c => c.Persona).ToList();
                     if(personas.Count > 1)
                     {
@@ -343,7 +337,7 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
         await tx.CommitAsync();
         logger.LogInformation("Cruce {Tabla}: {Filas} filas, {Localizadas} localizadas, {Revisar} por revisar en {Ms} ms",
             tabla, registros.Count, grupos.Sum(g => g.Filas.Count),
-            grupos.Sum(g => g.Asignacion.Revisiones.Count + g.Asignacion.EntidadesSinConfirmar.Count), reloj.ElapsedMilliseconds);
+            grupos.Sum(g => g.Asignacion.Revisiones.Count), reloj.ElapsedMilliseconds);
         return tabla;
     }
 
@@ -381,19 +375,16 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
         var fa = resultado.Administrativas.GetValueOrDefault(registro.Fila) ?? [];
         var coincidencias = normal.Count > 0 ? normal : fa;
         var estado = normal.Count > 0 ? "Localizado en RND normal" : fa.Count > 0 ? "Localizado en FA (no admisible)" : "No localizado";
-        var fuente = normal.Count > 0 ? resultado.Tabla : resultado.TablaFa;
+        var fuente = normal.Count > 0 ? "Registro Nacional de Detenciones" : "Faltas administrativas";
         var detalle = coincidencias.Count == 0
-            ? $"Sin coincidencia admisible después del cruce de folio y nombre. Normal: {resultado.Tabla}. FA: {resultado.TablaFa ?? "no consultada"}."
+            ? $"Sin coincidencia por folio o nombre. Corte del RND del {resultado.FechaFuente:dd/MM/yyyy}."
             : $"Fuente: {fuente}. Coincidencias: {coincidencias.Count}.\n" + string.Join("\n", coincidencias.Select(c =>
                 $"Método: {c.Metodo}. Folio encontrado: {c.Folio}. Nombre PR: {c.NombrePr}. Nombre MP: {c.NombreMp}. " +
-                $"Fecha: {c.FechaDetencion:dd/MM/yyyy}. Entidad: {c.Entidad}. Fiscalía: {c.Fiscalia}. " +
-                $"ID detenido: {c.IdDetenido}. ID detención: {c.IdDetencion}. ID puesta: {c.IdPuesta}."));
+                $"Fecha: {c.FechaDetencion:dd/MM/yyyy}. Entidad: {c.Entidad}. Fiscalía: {c.Fiscalia}."));
         if(resultado.NombresConOtraFecha.Contains(registro.Fila))
             detalle += normal.Count > 0
                 ? "\nLocalizado por nombre. La fecha de RND difiere de la informada o no está disponible."
-                : "\nEl nombre coincide en RND_FA con otra fecha de detención.";
-        if(normal.Count > 0) detalle += "\nFA no consultada para esta fila: ya se localizó en la serie normal.";
-        if(fa.Count > 0) detalle += $"\nSin coincidencia en normal: {resultado.Tabla}.";
+                : "\nEl nombre coincide en faltas administrativas con otra fecha de detención.";
         return new IncidenciaValidacion("Cruce", registro.Fila, "RND", estado,
             $"Folio: {registro.FolioRnd}; nombre: {registro.NombreDetenido}; fecha: {registro.FechaDetencion:dd/MM/yyyy}", detalle);
     }

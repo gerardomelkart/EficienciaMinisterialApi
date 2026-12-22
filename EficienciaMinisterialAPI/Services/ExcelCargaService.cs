@@ -11,6 +11,19 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
 {
     public static readonly string[] Encabezados = ["CORPORACION", "FOLIO_RND", "FECHA_DETENCION", "AUTORIDAD_EN_DONDE_SE_HIZO_LA_PUESTA", "NOMBRE_DETENIDO", "ENTIDAD_DETENCION", "TIPO_FUERO"];
 
+    internal static bool EsEncabezado(string? valor, int i) => valor == Encabezados[i] || valor == CampoLegible(Encabezados[i]);
+
+    internal static string CampoLegible(string campo) => campo.Replace("AUTORIDAD_EN_DONDE_SE_HIZO_LA_PUESTA","Autoridad de la puesta")
+        .Replace("ENTIDAD_DETENCION","Entidad de detención").Replace("FECHA_DETENCION","Fecha de detención")
+        .Replace("NOMBRE_DETENIDO","Nombre del detenido").Replace("FOLIO_RND","Folio RND")
+        .Replace("TIPO_FUERO","Tipo de fuero").Replace("CORPORACION","Corporación").Replace('_',' ');
+
+    internal static string EstadoLegible(string? estado) => estado switch
+    {
+        "LOCALIZADO" => "Localizado", "NO_LOCALIZADO" => "No localizado", "POR_REVISAR" => "Por revisar",
+        "RND_FA" => "Falta administrativa", null or "" => "Sin consulta", _ => estado.Replace('_',' ')
+    };
+
     public static string Normalizar(string valor)
     {
         var texto = valor.Trim().Normalize(NormalizationForm.FormD);
@@ -23,7 +36,7 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
         var hoja = libro.AddWorksheet("DETENCIONES");
         for(var columna = 0; columna < Encabezados.Length; columna++)
         {
-            hoja.Cell(1, columna + 1).Value = Encabezados[columna];
+            hoja.Cell(1, columna + 1).Value = CampoLegible(Encabezados[columna]);
         }
         var fila = 2;
         foreach(var registro in registros)
@@ -52,7 +65,7 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
     {
         using var libro = new XLWorkbook();
         var hoja = libro.AddWorksheet("Validación");
-        string[] columnas = ["TIPO", "FILA_EXCEL", "CAMPO", "VALOR_EXCEL", "DETALLE", "RESULTADO_CRUCE"];
+        string[] columnas = ["Tipo", "Fila del archivo", "Campo", "Valor en el archivo", "Detalle", "Resultado del cruce"];
         for(var columna = 0; columna < columnas.Length; columna++)
         {
             hoja.Cell(1, columna + 1).Value = columnas[columna];
@@ -65,7 +78,7 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
             {
                 hoja.Cell(indice + 2, 2).Value = fila.Fila.Value;
             }
-            hoja.Cell(indice + 2, 3).Value = fila.Campo;
+            hoja.Cell(indice + 2, 3).Value = CampoLegible(fila.Campo ?? "");
             hoja.Cell(indice + 2, 4).Value = fila.Valor ?? "";
             hoja.Cell(indice + 2, 5).Value = fila.Mensaje;
             var cruce = fila.Cruce ?? "";
@@ -101,6 +114,18 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
         .GroupBy(v => Normalizar(v.Key))
         .ToDictionary(g => g.Key, g => g.Select(v => v.Value).Distinct().Single());
 
+    internal static bool EntidadDeFolio(string valor, DateTime fecha,
+        IReadOnlyDictionary<string,(byte Id,string Nombre)> prefijos, out (byte Id,string Nombre) codigo)
+    {
+        codigo = default;
+        var folio = Normalizar(Regex.Replace(valor, @"\p{Cf}", ""));
+        return folio.Length is >= 3 and <= 40 && folio[2] == '/' &&
+            folio.All(c => char.IsAsciiLetterOrDigit(c) || c == '/') &&
+            !ReglasCruceRnd.EsFaltaAdministrativa(folio) &&
+            ReglasCruceRnd.CorregirFolio(folio,fecha,DateTime.MinValue,DateTime.MaxValue,null,out _).Length > 0 &&
+            prefijos.TryGetValue(folio[..2],out codigo);
+    }
+
     internal static bool LeerFecha(IXLCell celda, out DateTime fecha) =>
         celda.TryGetValue(out fecha) && celda.DataType != XLDataType.Text;
 
@@ -116,7 +141,7 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
             ".csv" => LecturaDetenciones.DesdeCsv(archivo, maximoFilas),
             _ => new XLWorkbook(stream)
         };
-        var hoja = libro.Worksheets.FirstOrDefault(h => h.Cell(1, 1).GetString().Trim() == "CORPORACION");
+        var hoja = libro.Worksheets.FirstOrDefault(h => EsEncabezado(h.Cell(1, 1).GetString().Trim(), 0));
         List<RegistroCarga> registros = [];
         List<ErrorFila> errores = [];
         List<ErrorFila> avisos = [];
@@ -128,7 +153,7 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
         var cantidadColumnas = Encabezados.Length;
         for(var columna = 1; columna <= cantidadColumnas; columna++)
         {
-            if(hoja.Cell(1, columna).GetString().Trim() != Encabezados[columna - 1])
+            if(!EsEncabezado(hoja.Cell(1, columna).GetString().Trim(), columna - 1))
             {
                 errores.Add(new(1, Encabezados[columna - 1], $"Encabezado incorrecto en columna {columna}.", hoja.Cell(1, columna).GetString()));
             }
@@ -158,7 +183,7 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
                 {
                     errores.Add(new(fila, Encabezados[i], "Use valores, no fórmulas."));
                 }
-                if((i is 0 or 2 or 5) && string.IsNullOrWhiteSpace(valores[i]))
+                if((i is 0 or 2) && string.IsNullOrWhiteSpace(valores[i]))
                 {
                     errores.Add(new(fila, Encabezados[i], "Campo obligatorio."));
                 }
@@ -202,6 +227,12 @@ public sealed class ExcelCargaService(CatalogoRepository catalogos, LimitesCarga
                 errores.Add(new(fila, "FECHA_DETENCION", extension == ".csv" ? "Indique una fecha válida en formato dd/mm/aaaa o aaaa-mm-dd." : "Debe ser una fecha de Excel, no texto."));
             }
             var entidadValida = entidades.TryGetValue(Normalizar(valores[5]), out var entidad);
+            if(valores[5].Length == 0 && EntidadDeFolio(folio,fecha,catalogo.Prefijos,out var codigo))
+            {
+                entidad = codigo.Id;
+                entidadValida = true;
+                avisos.Add(new(fila,Encabezados[5],$"Entidad obtenida del folio. {codigo.Nombre}.","(vacío)"));
+            }
             if(!entidadValida)
             {
                 errores.Add(new(fila, "ENTIDAD_DETENCION", "Entidad no reconocida."));

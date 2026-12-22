@@ -22,7 +22,7 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
         var hoja = libro.AddWorksheet("PLANTILLA");
         for(var i = 0; i < ExcelCargaService.Encabezados.Length; i++)
         {
-            hoja.Cell(1, i + 1).Value = ExcelCargaService.Encabezados[i];
+            hoja.Cell(1, i + 1).Value = ExcelCargaService.CampoLegible(ExcelCargaService.Encabezados[i]);
         }
         hoja.Range("A1:G1").Style.Fill.BackgroundColor = XLColor.FromHtml("#691c32");
         hoja.Range("A1:G1").Style.Font.FontColor = XLColor.White;
@@ -37,10 +37,10 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
         var diccionario = libro.AddWorksheet("Diccionario");
         diccionario.Cell(1, 1).Value = "Campo";
         diccionario.Cell(1, 2).Value = "Regla de esta entrega";
-        string[] reglas = ["Corporación obligatoria. Debe corresponder al acceso elegido.", "Opcional si hay nombre. Sin IA/AI. La nomenclatura inválida requiere búsqueda por nombre en RND.", "Obligatoria. Fecha de Excel, no texto. Puede ser anterior al periodo de entrega.", "Opcional, máximo 500 caracteres.", "Opcional si hay folio; máximo 300 caracteres.", "Obligatoria, dentro del alcance del usuario.", "Opcional. Consulte la hoja Catálogos para los valores vigentes."];
+        string[] reglas = ["Corporación obligatoria. Debe corresponder al acceso elegido.", "Opcional si hay nombre. Sin IA/AI. La nomenclatura inválida requiere búsqueda por nombre en RND.", "Obligatoria. Fecha de Excel, no texto. Puede ser anterior al periodo de entrega.", "Opcional, máximo 500 caracteres.", "Opcional si hay folio; máximo 300 caracteres.", "Si falta, se obtiene del folio cuando sea posible. Debe estar dentro de su alcance.", "Opcional. Consulte la hoja Catálogos para los valores vigentes."];
         for(var i = 0; i < reglas.Length; i++)
         {
-            diccionario.Cell(i + 2, 1).Value = ExcelCargaService.Encabezados[i];
+            diccionario.Cell(i + 2, 1).Value = ExcelCargaService.CampoLegible(ExcelCargaService.Encabezados[i]);
             diccionario.Cell(i + 2, 2).Value = reglas[i];
         }
         diccionario.Column(1).Width = 48;
@@ -187,8 +187,8 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
         };
         foreach(var administrativa in cruce.Administrativas)
         {
-            resultado.Errores.Add(new(administrativa.Key, "RND_FA",
-                $"Se localizó en la carga diaria de faltas administrativas {cruce.TablaFa}. No es posible reportar esta detención en eficiencia ministerial.",
+            resultado.Errores.Add(new(administrativa.Key, "Faltas administrativas",
+                $"Se localizó en la carga diaria de faltas administrativas. No es posible reportar esta detención en eficiencia ministerial.",
                 registrosPorFila[administrativa.Key].NombreDetenido,
                 Detalle(administrativa.Key).Cruce));
         }
@@ -209,7 +209,7 @@ public sealed class CargasController(ExcelCargaService excel, CargaRepository ca
             if(coincidencias.Count == 0)
             {
                 var aviso = cruce.NombresConOtraFecha.Contains(registro.Fila)
-                    ? "El nombre coincide en RND_FA con otra fecha de detención. El registro queda pendiente; requiere consentimiento y no se enviará a fiscalías."
+                    ? "El nombre coincide en faltas administrativas con otra fecha de detención. El registro queda pendiente; requiere consentimiento y no se enviará a fiscalías."
                     : "No localizado por folio ni nombre del primer respondiente. Requiere consentimiento; no se enviará a fiscalías.";
                 resultado.Avisos.Add(new(registro.Fila, "RND", aviso, registro.FolioRnd));
             }

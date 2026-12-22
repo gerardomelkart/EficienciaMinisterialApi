@@ -24,6 +24,7 @@ public sealed class AmbitoInfo
 }
 public sealed class CatalogoCaptura
 {
+    public Dictionary<string,(byte Id,string Nombre)> Prefijos { get; set; } = [];
     public Dictionary<string, byte> Entidades { get; set; } = [];
     public Dictionary<string, string> Corporaciones { get; set; } = [];
     public Dictionary<string, string> Fueros { get; set; } = [];

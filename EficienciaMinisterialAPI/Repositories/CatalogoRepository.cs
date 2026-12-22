@@ -52,9 +52,26 @@ public sealed class CatalogoRepository(SqlConnectionFactory factory, ILogger<Cat
         return new CatalogoCaptura
         {
             Entidades = entidades,
+            Prefijos = await PrefijosAsync(db),
             Corporaciones = corporaciones.ToDictionary(e => e.Valor, e => e.Codigo),
             Fueros = fueros.ToDictionary(e => e.Valor, e => e.Codigo)
         };
+    }
+
+    internal static async Task<Dictionary<string,(byte Id,string Nombre)>> PrefijosAsync(SqlConnection db)
+    {
+        var prefijos = await db.QueryAsync<(string Codigo, byte Id, string Nombre)>("""
+            SELECT p.codigo, MIN(e.id), MIN(e.nombre)
+            FROM catalogo.entidad e
+            JOIN (
+                SELECT siglas_renapo codigo,id FROM catalogo.entidad
+                UNION ALL SELECT valor,id_entidad FROM catalogo.entidad_alias WHERE LEN(valor)=2
+                UNION ALL SELECT capturada,entidad FROM catalogo.correccion_entidad_folio_rnd
+            ) p ON p.id=e.id
+            WHERE e.activo=1 AND e.permite_captura=1 AND LEN(p.codigo)=2
+            GROUP BY p.codigo HAVING COUNT(DISTINCT e.id)=1
+            """);
+        return prefijos.ToDictionary(p => p.Codigo.Trim(), p => (p.Id,p.Nombre), StringComparer.OrdinalIgnoreCase);
     }
 
     public async Task<IEnumerable<PeriodoInfo>> ObtenerPeriodosAsync(UsuarioInfo usuario)

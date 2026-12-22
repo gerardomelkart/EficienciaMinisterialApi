@@ -14,7 +14,7 @@ public sealed class HistoricoRepository(SqlConnectionFactory factory)
         FROM primer_respondiente.configuracion_historica WHERE id=1;
         """;
     private const string Pendientes = """
-        FROM primer_respondiente.historico_fila f
+        FROM primer_respondiente.historico_fila f JOIN primer_respondiente.historico_lote l ON l.id=f.lote
         WHERE f.resultado='INCOMPLETA' AND NOT EXISTS
             (SELECT 1 FROM primer_respondiente.historico_fila x WHERE x.corrige=f.referencia)
         """;
@@ -61,11 +61,11 @@ public sealed class HistoricoRepository(SqlConnectionFactory factory)
         await using var db = await factory.AbrirAsync();
         return (await db.QueryAsync<OrigenHistorico>("""
             SELECT f.corporacion Corporacion,f.folio Folio,f.fecha_original FechaOriginal,f.fecha Fecha,
-                f.autoridad Autoridad,f.nombre Nombre,f.entidad Entidad,f.fuero Fuero,f.referencia Corrige,f.detalle Motivo
+                f.autoridad Autoridad,f.nombre Nombre,f.entidad Entidad,f.fuero Fuero,f.referencia Corrige,f.detalle Motivo, CONCAT('Carga ',l.numero,' · fila ',f.fila) Origen
             """ + " " + Pendientes + " ORDER BY f.lote,f.fila")).AsList();
     }
 
-    public async Task<(HashSet<string> SinDato, DateTime Hoy, int Lotes, Dictionary<string,(byte Id,string Nombre)> Prefijos, Dictionary<string,string?> Equivalencias)> ReglasAsync(string hash)
+    public async Task<(HashSet<string> SinDato, DateTime Hoy, int Lotes, long Numero, Dictionary<string,Guid> Referencias, Dictionary<string,string?> Equivalencias)> ReglasAsync(string hash)
     {
         await using var db = await factory.AbrirAsync();
         if(await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM primer_respondiente.historico_lote WHERE sha256=@hash",new { hash }) > 0)
@@ -73,23 +73,14 @@ public sealed class HistoricoRepository(SqlConnectionFactory factory)
         var hoy = await db.ExecuteScalarAsync<DateTime>("SELECT CONVERT(date,SYSUTCDATETIME() AT TIME ZONE 'UTC' AT TIME ZONE 'Central Standard Time (Mexico)')");
         var sinDato = await db.QueryAsync<string>("SELECT valor FROM catalogo.sin_dato_rnd");
         var lotes = await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM primer_respondiente.historico_lote");
-        var prefijos = await db.QueryAsync<(string Codigo, byte Id, string Nombre)>("""
-            SELECT p.codigo, MIN(e.id), MIN(e.nombre)
-            FROM catalogo.entidad e
-            JOIN (
-                SELECT siglas_renapo codigo,id FROM catalogo.entidad
-                UNION ALL SELECT valor,id_entidad FROM catalogo.entidad_alias WHERE LEN(valor)=2
-                UNION ALL SELECT capturada,entidad FROM catalogo.correccion_entidad_folio_rnd
-            ) p ON p.id=e.id
-            WHERE e.activo=1 AND e.permite_captura=1 AND LEN(p.codigo)=2
-            GROUP BY p.codigo HAVING COUNT(DISTINCT e.id)=1
-            """);
+        var numero = await db.ExecuteScalarAsync<long>("SELECT NEXT VALUE FOR primer_respondiente.numero_historico");
+        var referencias = await db.QueryAsync<(string Origen,Guid Id)>("SELECT CONCAT('Carga ',l.numero,' · fila ',f.fila),f.referencia " + Pendientes);
         var alias = await db.QueryAsync<(string Valor,string? Fuero)>("""
             SELECT a.valor,a.fuero FROM catalogo.equivalencia_historica a
             LEFT JOIN catalogo.fuero f ON f.codigo=a.fuero WHERE a.fuero IS NULL OR f.activo=1
             """);
         return (sinDato.Select(ReglasCruceRnd.Nombre).ToHashSet(),hoy,lotes,
-            prefijos.ToDictionary(p => p.Codigo.Trim(), p => (p.Id,p.Nombre), StringComparer.OrdinalIgnoreCase),
+            numero, referencias.ToDictionary(p => p.Origen,p => p.Id),
             alias.ToDictionary(a => ExcelCargaService.Normalizar(a.Valor), a => a.Fuero));
     }
 
@@ -192,10 +183,10 @@ public sealed class HistoricoRepository(SqlConnectionFactory factory)
                 throw new ConflictoHistorico("Cambiaron los catálogos. Vuelva a validar.");
         }
         await db.ExecuteAsync("""
-            INSERT primer_respondiente.historico_lote(id,usuario,archivo,sha256,total)
-            VALUES(@Id,@Usuario,@Archivo,@Hash,@total);
+            INSERT primer_respondiente.historico_lote(id,usuario,archivo,sha256,total,numero)
+            VALUES(@Id,@Usuario,@Archivo,@Hash,@total,@Numero);
             INSERT seguridad.bitacora(id_usuario,accion) VALUES(@Usuario,'CONFIRMAR_HISTORICO');
-            """,new { previo.Id,previo.Usuario,previo.Archivo,previo.Hash,total=previo.Filas.Count },tx);
+            """,new { previo.Id,previo.Usuario,previo.Archivo,previo.Hash,previo.Numero,total=previo.Filas.Count },tx);
 
         var ids = new Dictionary<int,long>();
         foreach(var grupo in integradas.GroupBy(f => (f.Registro!.Corporacion,f.Periodo!.Inicio)))

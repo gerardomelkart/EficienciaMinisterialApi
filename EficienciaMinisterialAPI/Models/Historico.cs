@@ -3,7 +3,7 @@ namespace EficienciaMinisterialAPI.Models;
 public sealed record ConfiguracionHistorica(bool Habilitada, int LimiteFilas, long Version);
 
 public sealed record OrigenHistorico(string Corporacion, string Folio, string FechaOriginal,
-    DateTime? Fecha, string Autoridad, string Nombre, string Entidad, string Fuero, Guid? Corrige, string Motivo = "");
+    DateTime? Fecha, string Autoridad, string Nombre, string Entidad, string Fuero, Guid? Corrige, string Motivo = "", string Origen = "");
 
 public sealed class FilaHistorica(int fila, OrigenHistorico original, byte[] huella)
 {
@@ -48,7 +48,7 @@ public sealed record EntregaHistorica(Guid Id, string Institucion, DateTime Inic
     bool Reabierta, int UltimaFila, DateTime? Consulta);
 
 public sealed record PrevioHistorico(Guid Id, int Usuario, long Version, string Archivo, string Hash,
-    List<FilaHistorica> Filas, List<EntregaHistorica> Entregas, int LotesAnteriores = 0);
+    List<FilaHistorica> Filas, List<EntregaHistorica> Entregas, int LotesAnteriores = 0, long Numero = 0);
 
 public sealed record ResumenHistorico(string? Corporacion, int? Anio, int Total, int Localizados,
     int PendientesRnd, int Incompletos, int Duplicados, int Excluidos)

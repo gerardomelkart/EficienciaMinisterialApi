@@ -150,3 +150,9 @@ Bases API b6a73a8, BD 3f1a9c3 y front 72f7916. Ejecutar 025_equivalencias_histor
 ## 2026-12-22 · Folios históricos (base 5d7f30c)
 
 Sin migración adicional a 025. SQL Server aislado reprodujo 2627 con variantes de un folio que difieren por U+2060 en la clave anterior. El archivo completo pasó antes y después con RND simulado, por lo que falta confirmar la causa en QA. Pasaron la prueba de variantes, lectura y cruce local de 66,267 filas sin confirmar, y 77 verificaciones. Se registran códigos SQL sin datos de la detención.
+
+## 2026-12-22 · Entidad y correcciones históricas
+
+Bases API 80fe0df, Front c205731 y BD a250a5e. Ejecutar 026_numero_carga_historica.sql después de 025 antes de actualizar API y Front. El usuario SQL de la API requiere acceso para obtener el siguiente número de la secuencia. Se aceptan plantillas anteriores. La entidad vacía se deduce del folio en los tres flujos. En RND normal el nombre exacto usa la ventana de inserción, sin exigir la misma fecha de detención ni entidad. Se mantienen los filtros del cruce aproximado y fonético.
+
+Pruebas locales con 78 verificaciones correctas. SQL Server aislado con datos sintéticos, migración repetida y corrección por carga y fila. Compilación Angular con dependencias existentes y aviso de tamaño. Navegación con API simulada. Pendiente validar en QA con el histórico real.

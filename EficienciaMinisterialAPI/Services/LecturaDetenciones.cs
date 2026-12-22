@@ -26,7 +26,7 @@ internal static class LecturaDetenciones
         }
         if(texto.Contains('\0')) throw new ErrorFormatoCarga("Guarde el CSV como UTF-8.");
         using var lector = new TextFieldParser(new StringReader(texto));
-        lector.SetDelimiters(texto.AsSpan().TrimStart().StartsWith("CORPORACION;") || texto.AsSpan().TrimStart().StartsWith("\"CORPORACION\";") ? ";" : ",");
+        lector.SetDelimiters(texto.AsSpan().TrimStart().StartsWith("Corporación;") || texto.AsSpan().TrimStart().StartsWith("\"Corporación\";") || texto.AsSpan().TrimStart().StartsWith("CORPORACION;") || texto.AsSpan().TrimStart().StartsWith("\"CORPORACION\";") ? ";" : ",");
         var libro = new XLWorkbook();
         try
         {
@@ -87,7 +87,7 @@ internal static class LecturaDetenciones
             do
             {
                 indice++;
-                if(!origen.Read() || origen.FieldCount == 0 || origen.GetValue(0)?.ToString()?.Trim() != "CORPORACION") continue;
+                if(!origen.Read() || origen.FieldCount == 0 || !ExcelCargaService.EsEncabezado(origen.GetValue(0)?.ToString()?.Trim(), 0)) continue;
                 VerificarFormulas(datos, indice);
                 var hoja = libro.AddWorksheet("DETENCIONES");
                 var fila = 0;

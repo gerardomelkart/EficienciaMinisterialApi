@@ -11,10 +11,10 @@ public sealed class CargaHistoricaService(HistoricoRepository historico, Catalog
         string nombre, byte[] archivo, Action<int,int,string> avance, CancellationToken cancelacion)
     {
         var hash = Convert.ToHexString(SHA256.HashData(archivo));
-        var (sinDato,hoy,lotesAnteriores,prefijos,equivalencias) = await historico.ReglasAsync(hash);
+        var (sinDato,hoy,lotesAnteriores,numero,origenes,equivalencias) = await historico.ReglasAsync(hash);
         var opciones = await catalogos.ObtenerCapturaAsync();
         var periodos = await catalogos.ObtenerPeriodosAsync(new UsuarioInfo { Id = usuario, Rol = "SUPER_USUARIO" });
-        var filas = HistoricoExcel.Leer(archivo,limites,config.LimiteFilas,opciones,periodos,sinDato,hoy,cancelacion,prefijos,equivalencias);
+        var filas = HistoricoExcel.Leer(archivo,limites,config.LimiteFilas,opciones,periodos,sinDato,hoy,cancelacion,opciones.Prefijos,equivalencias,origenes);
         var entidades = ExcelCargaService.NormalizarCatalogo(opciones.Entidades);
         var calendario = periodos.ToDictionary(p => p.Inicio.Date);
         // Resolver primero para revisar duplicados y reaperturas en la quincena definitiva.
@@ -74,7 +74,7 @@ public sealed class CargaHistoricaService(HistoricoRepository historico, Catalog
             else if(alias != null) f.Marcar(f.Resultado,$"Fuero por equivalencia ({alias}).");
             else if(clave.Length > 0) f.Marcar(f.Resultado,"Fuero sin identificar. Se guarda vacío.");
         }
-        return new(id,usuario,config.Version,nombre,hash,filas,entregas,lotesAnteriores);
+        return new(id,usuario,config.Version,nombre,hash,filas,entregas,lotesAnteriores,numero);
     }
 
     private static void Recuperar(FilaHistorica f, Dictionary<string,byte> entidades,
@@ -99,7 +99,7 @@ public sealed class CargaHistoricaService(HistoricoRepository historico, Catalog
             if(!string.IsNullOrWhiteSpace(f.Original.Entidad) ||
                 !entidades.TryGetValue(ExcelCargaService.Normalizar(c.Entidad ?? ""),out entidad) || entidad == 0) return;
             if(c.Metodo != ReglasCruceRnd.Folio && (c.Metodo != ReglasCruceRnd.Exacto ||
-                c.FechaDetencion?.Date != dia || ReglasCruceRnd.Nombre(c.NombrePr) != ReglasCruceRnd.Nombre(r.NombreDetenido))) return;
+                ReglasCruceRnd.Nombre(c.NombrePr) != ReglasCruceRnd.Nombre(r.NombreDetenido))) return;
         }
         f.Detalle = $"Datos de origen. {f.Detalle}";
         if(f.Periodo == null) f.Marcar("INTEGRADA",$"Fecha obtenida del RND ({dia:dd/MM/yyyy}).");

@@ -18,7 +18,8 @@ public static class HistoricoExcel
     public static List<FilaHistorica> Leer(byte[] archivo, LimitesCarga limites, int maximo, CatalogoCaptura catalogos,
         IEnumerable<PeriodoInfo> periodos, IReadOnlySet<string> sinDato, DateTime hoy, CancellationToken token = default,
         IReadOnlyDictionary<string,(byte Id,string Nombre)>? prefijos = null,
-        IReadOnlyDictionary<string,string?>? equivalencias = null)
+        IReadOnlyDictionary<string,string?>? equivalencias = null,
+        IReadOnlyDictionary<string,Guid>? origenes = null)
     {
         using var entrada = new MemoryStream(archivo);
         using(var zip = new ZipArchive(entrada, ZipArchiveMode.Read, true))
@@ -29,12 +30,12 @@ public static class HistoricoExcel
         entrada.Position = 0;
         using var libro = new XLWorkbook(entrada);
         if(!libro.TryGetWorksheet("PLANTILLA", out var hoja) ||
-            !Encabezados.Select((campo,i) => !hoja.Cell(1,i+1).HasFormula && hoja.Cell(1,i+1).GetString().Trim() == campo).All(v => v))
+            !Encabezados.Select((campo,i) => !hoja.Cell(1,i+1).HasFormula && EsEncabezado(hoja.Cell(1,i+1).GetString().Trim(),i)).All(v => v))
             throw new ErrorFormatoCarga("Use la hoja PLANTILLA con las siete columnas de Primer Respondiente en su orden original.");
         int ultima = hoja.LastRowUsed()?.RowNumber() ?? 1;
         if(ultima - 1 > maximo) throw new ErrorFormatoCarga($"El histórico admite hasta {maximo:N0} filas por archivo.");
         var columnas = hoja.LastColumnUsed()?.ColumnNumber() ?? 0;
-        if(columnas > 9 || (columnas >= 8 && (hoja.Cell(1,8).HasFormula || hoja.Cell(1,8).GetString().Trim() != Referencia))
+        if(columnas > 9 || (columnas >= 8 && (hoja.Cell(1,8).HasFormula || hoja.Cell(1,8).GetString().Trim() is not (Referencia or "Carga y fila de origen")))
             || (columnas == 9 && (hoja.Cell(1,9).HasFormula || hoja.Cell(1,9).GetString().Trim() != "MOTIVO")))
             throw new ErrorFormatoCarga("Hay columnas adicionales. Use la plantilla original o la de correcciones sin modificar los encabezados.");
 
@@ -55,7 +56,8 @@ public static class HistoricoExcel
             Guid? corrige = null;
             if(columnas >= 8)
             {
-                if(!Guid.TryParse(valores[7], out var referencia) || !referencias.Add(referencia))
+                if((!Guid.TryParse(valores[7], out var referencia) &&
+                    (origenes == null || !origenes.TryGetValue(valores[7],out referencia))) || !referencias.Add(referencia))
                     throw new ErrorFormatoCarga($"Fila {i}. Conserve la referencia de corrección sin repetirla.");
                 corrige = referencia;
             }
@@ -76,11 +78,8 @@ public static class HistoricoExcel
             if(sinDato.Contains(ReglasCruceRnd.Nombre(folio)) || celdas[1].DataType == XLDataType.Error) folio = "";
             if(sinDato.Contains(ReglasCruceRnd.Nombre(nombre)) || celdas[4].DataType == XLDataType.Error) nombre = "";
             string? deducida = null;
-            if(string.IsNullOrWhiteSpace(original.Entidad) && prefijos != null && folio.Length is >= 3 and <= 40
-                && folio[2] == '/' && folio.All(c => char.IsAsciiLetterOrDigit(c) || c == '/')
-                && !ReglasCruceRnd.EsFaltaAdministrativa(folio)
-                && prefijos.TryGetValue(folio[..2], out var codigo)
-                && ReglasCruceRnd.CorregirFolio(folio,fecha ?? default,DateTime.MinValue,DateTime.MaxValue,null,out _).Length > 0)
+            if(string.IsNullOrWhiteSpace(original.Entidad) &&
+                EntidadDeFolio(folio,fecha ?? default,prefijos ?? catalogos.Prefijos,out var codigo))
             {
                 entidad = codigo.Id;
                 deducida = codigo.Nombre;
@@ -139,9 +138,9 @@ public static class HistoricoExcel
     {
         using var libro = new XLWorkbook();
         var hoja = libro.AddWorksheet("PLANTILLA");
-        hoja.Cell(1,1).InsertData(new[] { Encabezados.Append(Referencia).Append("MOTIVO").ToArray() });
+        hoja.Cell(1,1).InsertData(new[] { Encabezados.Select(CampoLegible).Append("Carga y fila de origen").Append("MOTIVO").ToArray() });
         hoja.Cell(2,1).InsertData(filas.Select(f => new object?[] {f.Corporacion,f.Folio,(object?)f.Fecha ?? f.FechaOriginal,
-            f.Autoridad,f.Nombre,f.Entidad,f.Fuero,f.Corrige?.ToString(),f.Motivo}));
+            f.Autoridad,f.Nombre,f.Entidad,f.Fuero,f.Origen,f.Motivo}));
         hoja.Column(3).Style.DateFormat.Format = "dd/mm/yyyy";
         hoja.Columns(1,8).Width = 32;
         hoja.Columns(4,5).Width = 48;
@@ -177,10 +176,10 @@ public static class HistoricoExcel
         string detalle = f.Detalle.Length > 0 ? f.Detalle : f.EstadoCruce == "LOCALIZADO"
             ? "Coincidencia localizada." : "Sin coincidencia admisible. Revisar en Pendientes RND.";
         var c = f.Coincidencia;
-        string cruce = c == null ? f.EstadoCruce ?? "Sin consulta"
-            : $"{f.EstadoCruce} · {c.Metodo} · {c.Folio} · {c.NombrePr} · {c.FechaDetencion:dd/MM/yyyy} · {c.Entidad}";
+        string cruce = c == null ? EstadoLegible(f.EstadoCruce)
+            : $"{EstadoLegible(f.EstadoCruce)} · {c.Metodo} · {c.Folio} · {c.NombrePr} · {c.FechaDetencion:dd/MM/yyyy} · {c.Entidad}";
         return new(f.Fila, f.Institucion ?? o.Corporacion, f.Periodo?.Inicio.Year,
-            f.Categoria, campo, valor, detalle, cruce);
+            f.Categoria, CampoLegible(campo), valor, detalle, cruce);
     }
 
     public static byte[] Advertencias(IEnumerable<FilaHistorica> filas)
@@ -200,9 +199,9 @@ public static class HistoricoExcel
     {
         using var libro = new XLWorkbook();
         var hoja = libro.AddWorksheet("PREVIO - Sin valor de acuse");
-        string[] columnas = ["Fila", ..Encabezados, "Corporación reconocida", "Inicio", "Fin", "Acción", "Folio vigente",
-            "Detalle", "Cruce", "Fuente RND", "Fuente FA", "Método", "Folio localizado", "Nombre RND", "Fecha RND",
-            "Entidad RND", "ID detenido", "ID detención"];
+        string[] columnas = ["Fila", ..Encabezados.Select(CampoLegible), "Corporación reconocida", "Inicio", "Fin", "Acción", "Folio vigente",
+            "Detalle", "Cruce", "Corte del RND", "Faltas administrativas", "Método", "Folio localizado", "Nombre RND", "Fecha RND",
+            "Entidad RND"];
         hoja.Cell(1,1).InsertData(new[] { columnas });
         IEnumerable<object?[]> datos = previo.Filas.Select(f =>
         {
@@ -210,9 +209,9 @@ public static class HistoricoExcel
             var c = f.Coincidencia;
             return new object?[] { f.Fila,o.Corporacion,o.Folio,(object?)o.Fecha ?? o.FechaOriginal,o.Autoridad,o.Nombre,
                 o.Entidad,o.Fuero,f.Institucion,f.Periodo?.Inicio,f.Periodo?.Fin,
-                f.Resultado == "INTEGRADA" ? (f.FolioBase == null ? "Crear entrega" : "Agregar a entrega") : f.Resultado,
-                f.FolioBase,f.Detalle,f.EstadoCruce ?? "Sin consulta",f.Fuente,f.FuenteFa,c?.Metodo,c?.Folio,c?.NombrePr,
-                c?.FechaDetencion,c?.Entidad,c?.IdDetenido,c?.IdDetencion };
+                f.Resultado == "INTEGRADA" ? (f.FolioBase == null ? "Crear entrega" : "Agregar a entrega") : f.Categoria,
+                f.FolioBase,f.Detalle,EstadoLegible(f.EstadoCruce),f.FechaFuente?.ToString("dd/MM/yyyy"),f.FuenteFa == null ? "Sin consulta" : "Consultada",c?.Metodo,c?.Folio,c?.NombrePr,
+                c?.FechaDetencion,c?.Entidad };
         });
         hoja.Columns(1,columnas.Length).Width = 25;
         foreach(int i in new[]{4,10,11,21}) hoja.Column(i).Style.DateFormat.Format = "dd/mm/yyyy";

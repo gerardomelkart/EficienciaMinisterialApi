@@ -86,7 +86,7 @@ public sealed class HistoricoController(HistoricoRepository datos, ProcesoHistor
             if(tipo == "incompletas")
             {
                 var filas = previo.Filas.Where(f => f.Resultado == "INCOMPLETA")
-                    .Select(f => f.Original with { Corrige = f.Referencia, Motivo = f.Detalle }).ToList();
+                    .Select(f => f.Original with { Origen = $"Carga {previo.Numero} · fila {f.Fila}", Motivo = f.Detalle }).ToList();
                 if(filas.Count == 0) return NotFound();
                 return File(HistoricoExcel.Correcciones(filas),TipoExcel,"Datos_insuficientes.xlsx");
             }

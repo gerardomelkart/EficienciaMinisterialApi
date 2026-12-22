@@ -170,26 +170,26 @@ Probar("RND permite nombre exacto en la misma entidad con fecha de otro mes y re
     s.PorNombreExacto([c,c],false);
     Ver(s.Localizados[1] == new EnlaceRnd("A",ReglasCruceRnd.Exacto,true), "Duplicado por policía o diferencia de fecha anuló el nombre exacto.");
 });
-Probar("RND exige la entidad de detención aunque el nombre y la fecha coincidan", () =>
+Probar("RND admite nombre exacto de otra entidad y mantiene las restricciones de faltas administrativas", () =>
 {
     var fila = Solicitud(1, "Persona de prueba", entidad: 23);
     var otra = new CandidatoRnd("A", fila.Nombre, diaRnd, 9);
     var s = new AsignacionRnd([fila], reglasRnd);
     s.PorNombreExacto([otra], false);
     s.PorSimilitud([new("B", "PERSONA DE PRUEVA", diaRnd, 23)]);
-    Ver(s.EntidadesSinConfirmar.Contains(1) && !s.Localizados.ContainsKey(1), "Aceptó otra entidad o promovió un nombre más débil.");
+    Ver(s.Localizados[1].Folio == "A", "Descartó el nombre exacto.");
     var fa = new AsignacionRnd([fila], reglasRnd);
     fa.PorNombreExacto([otra], true);
     Ver(fa.Localizados.Count == 0, "Una falta administrativa de otra entidad bloqueó la entrega.");
 });
-Probar("RND prioriza la entidad sobre la cercanía de la fecha en homónimos", () =>
+Probar("RND compara los homónimos de todas las entidades", () =>
 {
     var fila = Solicitud(1, "Persona de prueba", entidad: 23);
     var otra = new CandidatoRnd("A", fila.Nombre, diaRnd, 9);
     var misma = new CandidatoRnd("B", fila.Nombre, diaRnd.AddDays(1), 23);
     var s = new AsignacionRnd([fila], reglasRnd);
     s.PorNombreExacto([otra, misma], false);
-    Ver(s.Localizados[1] == new EnlaceRnd("B", ReglasCruceRnd.Exacto, true), "Se eligió por fecha antes de validar la entidad.");
+    Ver(s.Localizados[1] == new EnlaceRnd("A", ReglasCruceRnd.Exacto, false), "Se filtró por entidad el nombre exacto.");
 });
 Probar("RND mantiene el pendiente al reintentar cuando su mejor folio ya fue asignado", () =>
 {
@@ -335,7 +335,7 @@ Probar("RND FA usa exclusivamente la última tabla válida de su propia serie", 
     Ver(CruceRndService.UltimaTabla(tablas, new DateTime(2026, 11, 9), true) == "tablero_rnd_20261108_fa", "FA debe elegir su fecha independiente de normal");
     Ver(CruceRndService.UltimaTabla(["tablero_rnd_20261109"], new DateTime(2026, 11, 9), true) == null, "No se permite usar normal como FA");
 });
-Probar("Detalle del cruce conserva método, fuente e identificadores y distingue FA", () =>
+Probar("Detalle del cruce muestra el método y oculta tablas e identificadores", () =>
 {
     var registro = new RegistroCarga(2, "SSPC", "", new DateTime(2026, 10, 5), "", "PERSONA DE PRUEBA", 9, "");
     var coincidencia = new CoincidenciaRnd("FOLIO-PRUEBA", "10", "20", "30", "PERSONA DE PRUEBA", "NOMBRE MP", registro.FechaDetencion,
@@ -346,13 +346,13 @@ Probar("Detalle del cruce conserva método, fuente e identificadores y distingue
     };
     var detalle = CruceRndService.Detallar(registro, cruce);
     Ver(detalle.Mensaje.Contains("FA (no admisible)"), "No distingue FA");
-    Ver(detalle.Cruce!.Contains("Nombre PR + fecha") && detalle.Cruce.Contains("tablero_rnd_20261108_fa")
-        && detalle.Cruce.Contains("FOLIO-PRUEBA") && detalle.Cruce.Contains("ID detenido: 10"), "Detalle incompleto");
+    Ver(detalle.Cruce!.Contains("Nombre PR + fecha") && !detalle.Cruce.Contains("tablero_rnd")
+        && detalle.Cruce.Contains("FOLIO-PRUEBA") && !detalle.Cruce.Contains("ID detenido"), "Detalle incompleto");
     using var libro = new XLWorkbook(new MemoryStream(ExcelCargaService.ExportarResultados([detalle])));
-    Ver(libro.Worksheet(1).Cell(1, 6).GetString() == "RESULTADO_CRUCE", "Falta columna Excel");
+    Ver(libro.Worksheet(1).Cell(1, 6).GetString() == "Resultado del cruce", "Falta columna Excel");
     Ver(libro.Worksheet(1).Cell(2, 6).GetString() == detalle.Cruce, "El Excel perdió el detalle");
     var sin = CruceRndService.Detallar(registro, cruce with { Administrativas = new() });
-    Ver(sin.Mensaje == "No localizado" && sin.Cruce!.Contains(cruce.TablaFa), "Falta trazabilidad de las tablas sin coincidencia");
+    Ver(sin.Mensaje == "No localizado" && sin.Cruce!.Contains("09/11/2026") && !sin.Cruce.Contains("tablero_rnd"), "Falta trazabilidad de las tablas sin coincidencia");
 });
 Probar("Reporte PR valida filtros y paginación antes de consultar SQL", () =>
 {
@@ -714,16 +714,16 @@ Probar("Excel de datos se reconstruye sin binarios guardados", () =>
 {
     using var memoria = new MemoryStream(ExcelCargaService.GenerarArchivo([new("SSPC", "BC/FC/004/05102026/0068", new DateTime(2026, 10, 5), "Autoridad", "Persona de prueba", "CIUDAD DE MEXICO", "Fuero común")]));
     using var libro = new XLWorkbook(memoria);
-    Ver(libro.Worksheet(1).Cell(1, 7).GetString() == "TIPO_FUERO" && libro.Worksheet(1).Cell(1, 8).IsEmpty(), "Encabezados incorrectos");
+    Ver(libro.Worksheet(1).Cell(1, 7).GetString() == "Tipo de fuero" && libro.Worksheet(1).Cell(1, 8).IsEmpty(), "Encabezados incorrectos");
     Ver(libro.Worksheet(1).Cell(2, 3).GetDateTime() == new DateTime(2026, 10, 5), "Fecha reconstruida como texto");
     Ver(libro.Worksheet(1).Cell(2, 5).GetString() == "Persona de prueba", "Se perdió el dato persistido");
 });
-List<FilaHistorica> LeerHistorico(byte[] bytes, int maximo = 20, Dictionary<string,(byte Id,string Nombre)>? prefijos = null)
+List<FilaHistorica> LeerHistorico(byte[] bytes, int maximo = 20, Dictionary<string,(byte Id,string Nombre)>? prefijos = null, Guid? origen = null)
 {
     var inicio = new DateTime(2026, 10, 1);
     return HistoricoExcel.Leer(bytes, new LimitesCarga { MaximoEntradasZip = 100, MaximoDescomprimidoBytes = 2000000 },
         maximo, catalogo, [new() { Id=1, Inicio=inicio, Fin=inicio.AddDays(14) },
-            new() { Id=2, Inicio=inicio.AddDays(15), Fin=inicio.AddDays(30) }], new HashSet<string> { "SIN DATO" }, inicio.AddDays(30), prefijos:prefijos);
+            new() { Id=2, Inicio=inicio.AddDays(15), Fin=inicio.AddDays(30) }], new HashSet<string> { "SIN DATO" }, inicio.AddDays(30), prefijos:prefijos, origenes: new Dictionary<string,Guid> { ["Carga 1 · fila 2"] = origen ?? Guid.Empty });
 }
 
 Probar("El histórico usa la fecha de detención, incluso si el folio indica otra quincena", () =>
@@ -743,14 +743,15 @@ Probar("El histórico usa la fecha de detención, incluso si el folio indica otr
 Probar("El histórico conserva las referencias e informa por qué no se integran las filas incompletas", () =>
 {
     var referencia = Guid.NewGuid();
-    var origen = new OrigenHistorico("DEFENSA", "", "", null, "", "Prueba", "CDMX", "FF", referencia) { Motivo="Falta fecha" };
+    var origen = new OrigenHistorico("DEFENSA", "", "", null, "", "Prueba", "CDMX", "FF", referencia) { Motivo="Falta fecha", Origen="Carga 1 · fila 2" };
     var bytes = HistoricoExcel.Correcciones([origen]);
     using var libro = new XLWorkbook(new MemoryStream(bytes));
     Ver(libro.Worksheet(1).Cell(2,9).GetString() == origen.Motivo, "Falta el motivo");
-    var fila = LeerHistorico(bytes).Single();
+    var fila = LeerHistorico(bytes,origen:referencia).Single();
+    Ver(libro.Worksheet(1).Cell(2,8).GetString()=="Carga 1 · fila 2","Referencia ilegible");
     Ver(fila.Resultado == "INCOMPLETA" && fila.Periodo == null && fila.Registro == null &&
         fila.Original.Corrige == referencia, "Perdió la referencia o inventó fecha");
-    var corregida = LeerHistorico(HistoricoExcel.Correcciones([origen with { Fecha = new DateTime(2026,10,1) }])).Single();
+    var corregida = LeerHistorico(HistoricoExcel.Correcciones([origen with { Fecha = new DateTime(2026,10,1) }]),origen:referencia).Single();
     Ver(corregida.Resultado == "INTEGRADA" && corregida.Original.Corrige == referencia, "No pudo volver a cargar la corrección");
     var antigua = LeerHistorico(Libro("Folio", "Prueba", fecha:new DateTime(1900,1,1))).Single();
     Ver(antigua.Periodo == null && antigua.Resultado == "INCOMPLETA", "Asignó una quincena ficticia");
@@ -789,7 +790,7 @@ Probar("El resumen histórico distingue pendientes de RND y correcciones de orig
     using var libro = new XLWorkbook(new MemoryStream(bytes));
     Ver(libro.Worksheet(1).Cell(2,4).GetDateTime() == new DateTime(2026,10,5) &&
         libro.Worksheet(1).AutoFilter.Range!.RowCount() == 3, "Faltan fechas o filtros en el previo");
-    Ver(libro.Worksheet(1).Cell(2,15).GetString() == "POR_REVISAR" && libro.Worksheet(1).Cell(3,12).GetString() == "INCOMPLETA",
+    Ver(libro.Worksheet(1).Cell(2,15).GetString() == "Por revisar" && libro.Worksheet(1).Cell(3,12).GetString() == "Datos insuficientes",
         "El previo no refleja el cruce y la acción por fila");
 });
 Probar("El histórico exporta advertencias y permite validar la plantilla antes de confirmar", () =>
@@ -799,9 +800,9 @@ Probar("El histórico exporta advertencias y permite validar la plantilla antes 
     ok.EstadoCruce = "LOCALIZADO";
     using var libro = new XLWorkbook(new MemoryStream(HistoricoExcel.Advertencias([fila,ok])));
     var hoja = libro.Worksheet(1);
-    Ver(hoja.LastRowUsed()!.RowNumber() == 2 && hoja.Name == "Validación" && hoja.Tables.Any() && hoja.Cell(2,3).GetString() == "ENTIDAD_DETENCION"
+    Ver(hoja.LastRowUsed()!.RowNumber() == 2 && hoja.Name == "Validación" && hoja.Tables.Any() && hoja.Cell(2,3).GetString() == "Entidad de detención"
         && hoja.Cell(2,4).GetString() == "(vacío)", "Advertencia sin el campo o valor original.");
-    Ver(LeerHistorico(HistoricoExcel.Correcciones([fila.Original with { Corrige = fila.Referencia }])).Single().Corrige == fila.Referencia,
+    Ver(LeerHistorico(HistoricoExcel.Correcciones([fila.Original with { Origen = "Carga 1 · fila 2" }]),origen:fila.Referencia).Single().Corrige == fila.Referencia,
         "No se pudo revalidar la plantilla.");
 });
 Probar("El previo conserva el número de serie de las fechas antiguas de Excel", () =>
@@ -827,9 +828,9 @@ Probar("El histórico deduce la entidad solo cuando está vacía y el folio es v
         && Capturar("ZZ/FC/002/05102026/0016").Categoria == "Datos insuficientes", "Aceptó una entidad sin respaldo.");
     Ver(Capturar("AS/AI/002/05102026/0016").Resultado == "EXCLUIDA", "Integró una falta administrativa.");
 });
-Probar("Histórico sin entidad requiere nombre, día y detención únicos", () =>
+Probar("Nombre exacto sin entidad admite otra fecha y conserva empates para revisión", () =>
 {
-    var solicitud = Solicitud(1,"Persona prueba",entidad:0) with { RecuperarEntidad = true };
+    var solicitud = Solicitud(1,"Persona prueba",entidad:0);
     bool Encuentra(params CandidatoRnd[] opciones)
     {
         var asignacion = new AsignacionRnd([solicitud],reglasRnd);
@@ -839,7 +840,16 @@ Probar("Histórico sin entidad requiere nombre, día y detención únicos", () =
     var candidato = new CandidatoRnd("F1",solicitud.Nombre,diaRnd,9);
     Ver(Encuentra(candidato), "Falta coincidencia exacta");
     Ver(!Encuentra(candidato,candidato with {Folio="F2",Entidad=1}), "Asignó una entidad ambigua");
-    Ver(!Encuentra(candidato with {Fecha=diaRnd.AddDays(1)}) && !Encuentra(candidato with {Entidad=0}),
-        "Recuperó datos sin corroboración");
+    Ver(Encuentra(candidato with {Fecha=diaRnd.AddMonths(1)}),
+        "Se filtró el nombre exacto por fecha");
+});
+Probar("La carga ordinaria deduce la entidad vacía y verifica el alcance", () =>
+{
+    catalogo.Prefijos["CX"] = (9,"Ciudad de México");
+    catalogo.Prefijos["MC"] = (15,"México");
+    var bien = Leer(Libro("CX/FC/004/05102026/0068","Prueba",entidad:""),usuario,catalogo);
+    Ver(bien.Registros.Single().Entidad == 9, "No dedujo la entidad");
+    Ver(Leer(Libro("MC/FC/004/05102026/0068","Prueba",entidad:""),usuario,catalogo).Errores.Any(),
+        "Permitió una entidad ajena");
 });
 Environment.ExitCode = fallos == 0 ? 0 : 1;

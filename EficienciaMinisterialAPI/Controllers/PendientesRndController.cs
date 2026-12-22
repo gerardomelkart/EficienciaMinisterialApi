@@ -123,6 +123,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
             if(!Encabezados.Select((encabezado, i) => hoja.Cell(1, i + 1).GetString() == encabezado).All(v => v)
                 || (conEntidad && hoja.Cell(1, 6).GetString() != EncabezadoEntidad))
                 return BadRequest(new { mensaje = "Conserve los encabezados del Excel descargado." });
+            var prefijos = await CatalogoRepository.PrefijosAsync(db);
             var catalogo = ExcelCargaService.NormalizarCatalogo(await CatalogoRepository.EntidadesCapturaAsync(db, incluirAlias: true));
             var pendientes = originales.ToDictionary(f => f.Id);
             foreach(var fila in hoja.RowsUsed().Where(f => f.RowNumber() > 1))
@@ -142,7 +143,12 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
                     return BadRequest(new { mensaje = $"Capture la fecha de detención como fecha de Excel en la fila {fila.RowNumber()}." });
                 var reportada = conEntidad ? fila.Cell(6).GetString().Trim() : original.EntidadReportada;
                 var entidad = original.Entidad;
-                if(conEntidad && !catalogo.TryGetValue(ExcelCargaService.Normalizar(reportada), out entidad))
+                if(conEntidad && reportada.Length == 0 && ExcelCargaService.EntidadDeFolio(folio,fecha,prefijos,out var codigo))
+                {
+                    entidad = codigo.Id;
+                    reportada = codigo.Nombre;
+                }
+                else if(conEntidad && !catalogo.TryGetValue(ExcelCargaService.Normalizar(reportada), out entidad))
                     return BadRequest(new { mensaje = $"La entidad de la fila {fila.RowNumber()} no está en el catálogo de captura." });
                 if(!PuedeUsarEntidad(entidad))
                     return BadRequest(new { mensaje = $"La entidad de la fila {fila.RowNumber()} queda fuera del alcance de su acceso." });
@@ -190,7 +196,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
             {
                 var mensaje = resultado.Filas.ContainsKey(fila)
                     ? "Localizado por nombre. La fecha de RND difiere de la informada o no está disponible."
-                    : "Coincidencia en RND_FA con otra fecha. El registro sigue pendiente.";
+                    : "Coincidencia en faltas administrativas con otra fecha. El registro sigue pendiente.";
                 observaciones.Add(new { referencia, tipo = "Advertencia", mensaje });
             }
         }
@@ -207,7 +213,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
             cache.Set(nuevoToken, new VistaPrevia(id, Usuario.Id, Usuario.IdAcceso, originales, correcciones, resultado), TimeSpan.FromMinutes(15));
             return Ok(new
             {
-                token = nuevoToken, pdf = Convert.ToBase64String(pdf), tabla = resultado.Tabla, localizados = localizadosPrevios,
+                token = nuevoToken, pdf = Convert.ToBase64String(pdf), tabla = resultado.FechaFuente.ToString("dd/MM/yyyy"), localizados = localizadosPrevios,
                 pendientes = originales.Count - localizadosPrevios, observaciones, enlaces, metodos,
                 referenciasConOtraFecha = correcciones.Where((_, i) => resultado.NombresConOtraFecha.Contains(i + 1)).Select(f => f.Id),
                 referenciasLocalizadasConOtraFecha = correcciones.Where((_, i) =>

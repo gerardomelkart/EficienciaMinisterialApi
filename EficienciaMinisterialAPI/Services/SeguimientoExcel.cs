@@ -6,19 +6,19 @@ namespace EficienciaMinisterialAPI.Services;
 
 internal static class SeguimientoExcel
 {
-    internal static readonly string[] Columnas = ["ENTIDAD", "num", "id_key", "corporacion_reporta", "nombre_detenido_corporacion", "fecha_detencion_corporacion", "folio_RND", "num_detenido", "num_detencion", "nombre_detenido", "fecha_detencion", "municipio_detencion", "tipo_fuero", "id_puesta", "autoridad_puesta", "motivo_detencion", "tipo detención", "recibido_por_fiscalia", "libertad_sede_ministerial", "razon_libertad", "audiencia_inicial", "legal_detencion", "motivo_no_legal", "vinculacion_proceso", "motivo_no_vinculacion", "prision_preventiva", "medida_cautelar", "MASC", "procedimiento_abreviado", "inicia_juicio", "descripcion_conclusion", "comentarios", "Entrega de primer respondiente", "Folio RND informado", "Cruce RND", "Entrega de Fiscalía", "Método de localización RND"];
+    internal static readonly string[] Columnas = ["Entidad", "Número", "Coincidencias en RND", "Corporación", "Nombre informado", "Fecha de detención informada", "Folio RND", "Número de detenido", "Número de detención", "Nombre en RND", "Fecha de detención en RND", "Municipio de detención", "Tipo de fuero", "Número de puesta a disposición", "Autoridad receptora", "Motivo de detención", "Tipo de detención", "Recibido por Fiscalía", "Libertad ministerial", "Motivo de libertad", "Audiencia inicial", "Detención legal", "Motivo de detención ilegal", "Vinculación a proceso", "Motivo de no vinculación", "Prisión preventiva", "Medida cautelar", "MASC", "Procedimiento abreviado", "Inicio de juicio", "Conclusión del proceso", "Comentarios", "Entrega de primer respondiente", "Folio RND informado", "Cruce RND", "Entrega de Fiscalía", "Método de localización RND"];
 
     internal static string[] Proyectar(Fila r, int indice, bool incluirFiscalia)
     {
         var respuestas=!incluirFiscalia || r.Datos==null ? null : JsonSerializer.Deserialize<Dictionary<string,string>>(r.Datos);
         var cruces = JsonSerializer.Deserialize<List<CoincidenciaRnd>>(r.Coincidencias ?? "[]") ?? [];
         string Campo(Func<CoincidenciaRnd,string?> campo) => string.Join("\n", cruces.Select(campo));
-        return new string[] {r.Entidad,(indice+1).ToString(),Campo(c=>string.IsNullOrEmpty(c.Folio) || string.IsNullOrEmpty(c.IdDetenido) || string.IsNullOrEmpty(c.IdDetencion) ? "" : $"{c.Folio}|&/{c.IdDetenido}|&/{c.IdDetencion}"),
+        return new string[] {r.Entidad,(indice+1).ToString(),cruces.Count.ToString(),
             r.Corporacion,r.Nombre,r.Fecha.ToString("yyyy-MM-dd"),Campo(c=>c.Folio),Campo(c=>c.IdDetenido),
             Campo(c=>c.IdDetencion),Campo(c=>c.NombrePr),Campo(c=>c.FechaDetencion?.ToString("yyyy-MM-dd")),
             Campo(c=>c.Municipio),Campo(c=>c.Fuero),Campo(c=>c.IdPuesta),Campo(c=>c.Autoridad),Campo(c=>c.Motivo),Campo(c=>c.Tipo)}
             .Concat(PlantillaFiscaliaService.Respuesta.Select(c=>respuestas?.GetValueOrDefault(c) ?? ""))
-            .Concat(new[]{r.Entrega,r.Folio,r.Cruce,!incluirFiscalia ? "" : r.FolioFiscalia ?? (r.Cruce=="LOCALIZADO"?"Pendiente":"No aplica"),string.Join(", ", cruces.Select(c=>c.Metodo).Distinct())}).ToArray();
+            .Concat(new[]{r.Entrega,r.Folio,ExcelCargaService.EstadoLegible(r.Cruce),!incluirFiscalia ? "" : r.FolioFiscalia ?? (r.Cruce=="LOCALIZADO"?"Pendiente":"No aplica"),string.Join(", ", cruces.Select(c=>c.Metodo).Distinct())}).ToArray();
     }
 
     internal static byte[] Crear(List<string[]> filas)
@@ -54,35 +54,36 @@ internal static class SeguimientoExcel
         string[][] definiciones = [
             ["Variable", "Campo", "Tipo", "Descripción"],
             ["Entidad federativa", "Entidad", "Texto", "Nombre de la entidad federativa"],
-            ["Número ", "num", "Numérico", "Número consecutivo asignado por el CNI-SESNSP"],
-            ["Llave única de registro", "id_key", "Alfanumérico", "Llave única de registro asignado por el CNI-SESNSP"],
-            ["Corporación federal ", "corporación_reporta", "Texto", "Corporación federal que reporta la detección:\n1.  Guardia Nacional,\n2.  Secretaría de la Defensa Nacional (SEDENA), \n3.  Secretaría de Marina (SEMAR), y\n4. Secretaría de Seguridad y Protección Ciudadana (SSPC)"],
-            ["Nombre de la persona detenida", "nombre_detenido_corporación", "Texto", "Nombre de la persona detenida reportada por la corporación federal"],
-            ["Fecha de la detención", "fecha_detencion_corporacion", "Fecha", "Fecha (AAAA/MM/DD) de la detención reportada por la corporación federal"],
-            ["Folio del Registro Nacional de Detenciones", "folio_RND", "Numérico", "Folio asignado por el Registro Nacional de Detenciones (RND)"],
-            ["Número de la detección", "num_detencion", "Numérico", "Se refiere al número que se asignó a la detección en el RND"],
-            ["Nombre del detenido", "nombre_detenido", "Texto", "Nombre de la persona detenida registrado en el RND"],
-            ["Fecha de la detención", "fecha_detencion", "Alfanumérico", "Fecha (AAAA/MM/DD) de la detención registrada en el RND"],
-            ["Municipio de detencion", "municipio_detencion", "Texto", "Demarcación territorial donde se llevó a cabo la detención reportada en el RND"],
-            ["Tipo de fuero", "tipo_fuero", "Texto", "Se refiere al fuero competente registrado en el RND: \n1.     Fuero común  \n2.     Fuero federal"],
-            ["Número único (ID) de la persona detenida a puesta a disposición", "id_puesta", "Numérico", "Número único registrado en RND de la persona detenida a puesta a disposición"],
-            ["Autoridad que tiene a su disposición la persona detenida ", "autoridad_puesta", "Texto", "Se refiere a la autoridad que recibió a la persona detenida. En caso de venir en blanco, implica que la Fiscalía/Procuraduría General de Justicia Estatal no actualizó este registro en el RND"],
-            ["Motivo de la detención", "motivo_detencion", "Texto", "Motivo por el cual la persona registrada en el RND fue detenida "],
-            ["Tipo de detención", "tipo detención", "Texto", "Se refiere a la forma de la detención: Flagrancia, Caso urgente, y  Orden de aprehensión"],
-            ["¿La persona detenida fue recibida por la Fiscalía/Procuraduría General de Justicia Estatal?", "recibido_por_fiscalia", "Texto", "Conforme a las bases de datos internas de la Fiscalía/Procuraduría General de Justicia Estatal, responder sí se encontró o no, a la persona registrada en el RND"],
-            ["¿Se le otorgó la libertad ministerial a la persona detenida? ", "libertad_sede_ministerial", "Texto", "Conforme a las bases de datos internas de la Fiscalía/Procuraduría General de Justicia Estatal, responder sí la persona registrada en el RND se le otorgó o no la libertad ministerial"],
-            ["Razón de la libertad ministerial", "razon_libertad", "Texto", "Detalle de los motivos por los cuales se le otorgó la libertad ministerial a la persona registrada en el RND"],
-            ["¿La persona detenida fue presentada en audiencia inicial?", "audiencia_inicial", "Texto", "Conforme a las bases de datos internas de la Fiscalía/Procuraduría General de Justicia Estatal, responder sí la persona registrada en el RND fue o no presentada en audiencia inicial"],
-            ["¿Fue legal la detención?", "legal_detencion", "Texto", "Conforme a las bases de datos internas de la Fiscalía/Procuraduría General de Justicia Estatal, responder sí el juez calificó como legal o no la detención de la persona registrada en el RND"],
-            ["Motivo de la detención ilegal", "motivo_no_legal", "Texto", "Descripción del motivo por el cual el juez calificó que la detención de la persona registrada en el RND fue ilegal"],
-            ["¿La persona detenida se vinculó a proceso?", "vinculacion_proceso", "Texto", "Conforme a las bases de datos internas de la Fiscalía/Procuraduría General de Justicia Estatal, responder sí el juez determinó vincular o no a proceso a la persona registrada en el RND"],
-            ["Motivo de la no vinculación a proceso", "motivo_no_vinculacion", "Texto", "Descripción de la razón por la cual el juez determinó la no vinculación a proceso de la persona registrada en el RND"],
-            ["¿El juez otorgó medida cautelar de prisión preventiva a la persona detenida?", "prision_preventiva", "Texto", "Conforme a las bases de datos internas de la Fiscalía/Procuraduría General de Justicia Estatal, responder sí el juez otorgó o no la prisión preventiva como medida cautelar a la persona registrada en el RND"],
-            ["Medida cautela distinta a la prisión preventiva", "medida_cautelar", "Texto", "Descripción de las medidas cautelares otorgadas por el juez a la persona registrada en el RND, distintas a la prisión preventiva "],
+            ["Número ", "Número", "Numérico", "Número consecutivo asignado por el CNI-SESNSP"],
+            ["Coincidencias en RND", "Coincidencias en RND", "Numérico", "Cantidad de coincidencias en el Registro Nacional de Detenciones."],
+            ["Corporación federal ", "Corporación", "Texto", "Corporación federal que reporta la detección:\n1.  Guardia Nacional,\n2.  Secretaría de la Defensa Nacional (SEDENA), \n3.  Secretaría de Marina (SEMAR), y\n4. Secretaría de Seguridad y Protección Ciudadana (SSPC)"],
+            ["Nombre de la persona detenida", "Nombre informado", "Texto", "Nombre de la persona detenida reportada por la corporación federal"],
+            ["Fecha de la detención", "Fecha de detención informada", "Fecha", "Fecha (AAAA/MM/DD) de la detención reportada por la corporación federal"],
+            ["Folio del Registro Nacional de Detenciones", "Folio RND", "Numérico", "Folio asignado por el Registro Nacional de Detenciones (RND)"],
+            ["Número de detenido", "Número de detenido", "Numérico", "Número de la persona detenida en el RND."],
+            ["Número de la detención", "Número de detención", "Numérico", "Se refiere al número que se asignó a la detección en el RND"],
+            ["Nombre del detenido", "Nombre en RND", "Texto", "Nombre de la persona detenida registrado en el RND"],
+            ["Fecha de la detención", "Fecha de detención en RND", "Alfanumérico", "Fecha (AAAA/MM/DD) de la detención registrada en el RND"],
+            ["Municipio de detencion", "Municipio de detención", "Texto", "Demarcación territorial donde se llevó a cabo la detención reportada en el RND"],
+            ["Tipo de fuero", "Tipo de fuero", "Texto", "Se refiere al fuero competente registrado en el RND: \n1.     Fuero común  \n2.     Fuero federal"],
+            ["Número único (ID) de la persona detenida a puesta a disposición", "Número de puesta a disposición", "Numérico", "Número único registrado en RND de la persona detenida a puesta a disposición"],
+            ["Autoridad que tiene a su disposición la persona detenida ", "Autoridad receptora", "Texto", "Se refiere a la autoridad que recibió a la persona detenida. En caso de venir en blanco, implica que la Fiscalía/Procuraduría General de Justicia Estatal no actualizó este registro en el RND"],
+            ["Motivo de la detención", "Motivo de detención", "Texto", "Motivo por el cual la persona registrada en el RND fue detenida "],
+            ["Tipo de detención", "Tipo de detención", "Texto", "Se refiere a la forma de la detención: Flagrancia, Caso urgente, y  Orden de aprehensión"],
+            ["¿La persona detenida fue recibida por la Fiscalía/Procuraduría General de Justicia Estatal?", "Recibido por Fiscalía", "Texto", "Conforme a las bases de datos internas de la Fiscalía/Procuraduría General de Justicia Estatal, responder sí se encontró o no, a la persona registrada en el RND"],
+            ["¿Se le otorgó la libertad ministerial a la persona detenida? ", "Libertad ministerial", "Texto", "Conforme a las bases de datos internas de la Fiscalía/Procuraduría General de Justicia Estatal, responder sí la persona registrada en el RND se le otorgó o no la libertad ministerial"],
+            ["Razón de la libertad ministerial", "Motivo de libertad", "Texto", "Detalle de los motivos por los cuales se le otorgó la libertad ministerial a la persona registrada en el RND"],
+            ["¿La persona detenida fue presentada en audiencia inicial?", "Audiencia inicial", "Texto", "Conforme a las bases de datos internas de la Fiscalía/Procuraduría General de Justicia Estatal, responder sí la persona registrada en el RND fue o no presentada en audiencia inicial"],
+            ["¿Fue legal la detención?", "Detención legal", "Texto", "Conforme a las bases de datos internas de la Fiscalía/Procuraduría General de Justicia Estatal, responder sí el juez calificó como legal o no la detención de la persona registrada en el RND"],
+            ["Motivo de la detención ilegal", "Motivo de detención ilegal", "Texto", "Descripción del motivo por el cual el juez calificó que la detención de la persona registrada en el RND fue ilegal"],
+            ["¿La persona detenida se vinculó a proceso?", "Vinculación a proceso", "Texto", "Conforme a las bases de datos internas de la Fiscalía/Procuraduría General de Justicia Estatal, responder sí el juez determinó vincular o no a proceso a la persona registrada en el RND"],
+            ["Motivo de la no vinculación a proceso", "Motivo de no vinculación", "Texto", "Descripción de la razón por la cual el juez determinó la no vinculación a proceso de la persona registrada en el RND"],
+            ["¿El juez otorgó medida cautelar de prisión preventiva a la persona detenida?", "Prisión preventiva", "Texto", "Conforme a las bases de datos internas de la Fiscalía/Procuraduría General de Justicia Estatal, responder sí el juez otorgó o no la prisión preventiva como medida cautelar a la persona registrada en el RND"],
+            ["Medida cautela distinta a la prisión preventiva", "Medida cautelar", "Texto", "Descripción de las medidas cautelares otorgadas por el juez a la persona registrada en el RND, distintas a la prisión preventiva "],
             ["¿Se aplicó algún Mecanismo Alternativo de Solución de Controversias (MASC)?", "MASC", "Texto", "Conforme a las bases de datos internas de la Fiscalía/Procuraduría General de Justicia Estatal, responder sí se aplicó o no algún Mecanismo Alternativo de Solución de Controversias (MASC)"],
-            ["¿La persona detenida tuvo un procedimiento abreviado?  ", "procedimiento_abreviado", "Texto", "Conforme a las bases de datos internas de la Fiscalía/Procuraduría General de Justicia Estatal, responder sí la persona registrada en el RND tuvo o no un procedimiento abreviado como parte de su proceso"],
-            ["¿Se inició proceso de juicio oral?", "inicia_juicio", "Texto", "Conforme a las bases de datos internas de la Fiscalía/Procuraduría General de Justicia Estatal, responder sí el juicio oral se encuentra abierto o no; o bien se concluyó el proceso de juicio oral"],
-            ["Motivo de la conclusión del proceso penal", "descripcion_conclusion", "Texto", "Conforme a las bases de datos internas de la Fiscalía/Procuraduría General de Justicia Estatal, describir la razón por la que se dio por concluido el proceso penal de la persona registrada en el RND. Ejemplo: MASC, Criterio de Oportunidad, Incompetencia, Sentencia, Suspención Condicional, Sobreseimiento."],
+            ["¿La persona detenida tuvo un procedimiento abreviado?  ", "Procedimiento abreviado", "Texto", "Conforme a las bases de datos internas de la Fiscalía/Procuraduría General de Justicia Estatal, responder sí la persona registrada en el RND tuvo o no un procedimiento abreviado como parte de su proceso"],
+            ["¿Se inició proceso de juicio oral?", "Inicio de juicio", "Texto", "Conforme a las bases de datos internas de la Fiscalía/Procuraduría General de Justicia Estatal, responder sí el juicio oral se encuentra abierto o no; o bien se concluyó el proceso de juicio oral"],
+            ["Motivo de la conclusión del proceso penal", "Conclusión del proceso", "Texto", "Conforme a las bases de datos internas de la Fiscalía/Procuraduría General de Justicia Estatal, describir la razón por la que se dio por concluido el proceso penal de la persona registrada en el RND. Ejemplo: MASC, Criterio de Oportunidad, Incompetencia, Sentencia, Suspención Condicional, Sobreseimiento."],
             ["Comentarios", "Comentarios", "Texto", "Comentarios adicionales o aclaraciones de la Fiscalía/Procuraduría General de Justicia Estatal a la búsqueda de la persona registrada en el RND en sus bases de datos internas."]
         ];
         diccionario.Cell(1,1).InsertData(definiciones);

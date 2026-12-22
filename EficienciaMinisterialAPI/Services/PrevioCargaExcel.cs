@@ -12,8 +12,8 @@ public static class PrevioCargaExcel
         var hoja = libro.AddWorksheet("PREVIO - Detenciones");
         string[] columnas = ["Origen", "Fila", "Corporación", "Folio informado", "Fecha de detención", "Autoridad de puesta",
             "Nombre informado", "Entidad", "Fuero", "Estado del cruce", "Fecha de fuente", "Método", "Folio RND",
-            "ID detenido", "ID detención", "Nombre RND", "Fecha RND", "Entidad RND", "Municipio", "Fuero RND",
-            "ID puesta", "Autoridad RND", "Motivo", "Tipo de detención"];
+            "Nombre RND", "Fecha RND", "Entidad RND", "Municipio", "Fuero RND",
+            "Autoridad RND", "Motivo", "Tipo de detención"];
         var primera = filas[0];
         var titulo = hoja.Range(1,1,1,9).Merge();
         titulo.FirstCell().Value = $"PREVIO · {primera.Inicio:dd/MM/yyyy} al {primera.Fin:dd/MM/yyyy} · {filas.Count:N0} registros · Sin valor de acuse";
@@ -28,7 +28,7 @@ public static class PrevioCargaExcel
         encabezado.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
         hoja.Rows(1,2).Height = 26;
         hoja.Columns(1,columnas.Length).Width = 25;
-        foreach(var i in new[] { 4, 6, 7, 13, 16, 22, 23 }) hoja.Column(i).Width = 38;
+        foreach(var i in new[] { 4, 6, 7, 13, 14, 19, 20 }) hoja.Column(i).Width = 38;
         foreach(var i in new[] { 5, 11 }) hoja.Column(i).Style.DateFormat.Format = "dd/mm/yyyy";
         hoja.Range(3,12,filas.Count+2,columnas.Length).Style.Alignment.WrapText = true;
         hoja.Range(2,1,filas.Count+2,columnas.Length).SetAutoFilter();
@@ -43,9 +43,9 @@ public static class PrevioCargaExcel
         var cruces = JsonSerializer.Deserialize<List<CoincidenciaRnd>>(fila.Coincidencias ?? "[]") ?? [];
         string Campo(Func<CoincidenciaRnd,string?> valor) => string.Join("\n", cruces.Select(valor));
         return [fila.Origen, fila.Fila, fila.Corporacion, fila.Folio, fila.Fecha, fila.Autoridad, fila.Nombre,
-            fila.Entidad, fila.Fuero, fila.Estado, fila.Fuente, Campo(c=>c.Metodo), Campo(c=>c.Folio),
-            Campo(c=>c.IdDetenido), Campo(c=>c.IdDetencion), Campo(c=>c.NombrePr), Campo(c=>c.FechaDetencion?.ToString("dd/MM/yyyy")),
-            Campo(c=>c.Entidad), Campo(c=>c.Municipio), Campo(c=>c.Fuero), Campo(c=>c.IdPuesta),
+            fila.Entidad, fila.Fuero, ExcelCargaService.EstadoLegible(fila.Estado), fila.Fuente, Campo(c=>c.Metodo), Campo(c=>c.Folio),
+            Campo(c=>c.NombrePr), Campo(c=>c.FechaDetencion?.ToString("dd/MM/yyyy")),
+            Campo(c=>c.Entidad), Campo(c=>c.Municipio), Campo(c=>c.Fuero),
             Campo(c=>c.Autoridad), Campo(c=>c.Motivo), Campo(c=>c.Tipo)];
     }
 }
