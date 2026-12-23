@@ -168,3 +168,13 @@ Base API 7a494bf. Encabezado compartido con Datos insuficientes en advertencias 
 ## 2026-12-22 · Estilo general de Excel
 
 Base API 089eb90. EstiloExcel centraliza los colores de encabezados, bandas y captura de todas las descargas. Sin cambios de Front ni SQL. Verificaciones locales 78/78 con lectura de colores de informes, descargas, errores y plantilla de Fiscalía. Pendiente revisión visual en QA.
+
+## 2026-12-23 · Históricos de fiscalías y asignación por autoridad del RND
+
+Base API 56670f5, BD 91afcc1 y front dfe537d. Migración 027_seguimiento_fiscalias.sql después de 026. Aplicada dos veces en SQL Server local de pruebas. Revisar antes las entregas antiguas sin entidad, que pasan al seguimiento federal. La API requiere ejecutar fiscalia.asignar_destinos. Coordinar la migración con la nueva versión de la API y el front.
+
+El superusuario habilita Carga histórica y abre Histórico de Fiscalías. Procesar cada fuente por separado, primero el ZIP estatal de 32 libros y luego el acumulado nacional de la FGR de noviembre. El previo valida folio RND, número de detenido y número de detención contra Primer Respondiente confirmado. Las filas sin vínculo unívoco, repetidas o con otra entidad estatal se detallan y se excluyen. Las pendientes conservan el seguimiento disponible. Los datos parciales sin respuesta de recepción quedan para completar en la plantilla. La revisión en Excel permite auditar cada fila original. Las fechas inválidas de cumplimiento se advierten y quedan vacías.
+
+En Reaperturas y permisos, Revisar cambios en RND consulta el último corte de solo lectura. La autoridad nueva agrega un seguimiento sin eliminar el anterior. Una incompetencia de fuero federal habilita el estatal. Cada fiscalía conserva su respuesta y su acuse. Se mantiene la autorización para editar respuestas vigentes y la invalidación por cambios de Primer Respondiente. El reporte completo permite distinguir ambos seguimientos.
+
+Pruebas locales con datos de ensayo en SQL Server, 26 comprobaciones de integración, 81 reglas, publicación para Linux y compilación Angular con advertencia de tamaño inicial. Comprobación visual en escritorio y móvil con respuestas simuladas. La lectura de los archivos de referencia encontró 45,545 filas estatales y 8,802 federales. Falta validar en QA cuántas se enlazan con los registros confirmados del ambiente. Sin ejecución en QA, producción ni cambios a DBBridge.

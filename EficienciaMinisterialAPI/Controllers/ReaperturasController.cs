@@ -10,6 +10,14 @@ namespace EficienciaMinisterialAPI.Controllers;
 [ApiController, Authorize(Roles="SUPER_USUARIO"), Route("api/reaperturas")]
 public sealed class ReaperturasController(SqlConnectionFactory factory) : ControllerBase
 {
+    [HttpPost("fiscalia/actualizar-destinos")]
+    public async Task<IActionResult> ActualizarDestinos([FromServices] CruceRndService rnd, CancellationToken token)
+    {
+        var usuario=(UsuarioInfo)HttpContext.Items["Usuario"]!;
+        var cambios=await rnd.ActualizarDestinosAsync(usuario.Id,token);
+        return Ok(new { cambios.Estatales,cambios.Federales,cambios.EnRevision });
+    }
+
     [HttpGet]
     public async Task<IActionResult> Listar()
     {

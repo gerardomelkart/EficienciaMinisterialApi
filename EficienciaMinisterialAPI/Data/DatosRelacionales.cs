@@ -54,6 +54,7 @@ internal static class DatosRelacionales
         ), marcas AS (SELECT id,MAX(repetido) repetido FROM repeticiones GROUP BY id)
         UPDATE r SET duplicado=m.repetido FROM primer_respondiente.registro r JOIN marcas m ON r.id=m.id
         WHERE r.duplicado<>m.repetido;
+        EXEC fiscalia.asignar_destinos;
         """;
 
     internal const string EntidadesEntregaFiscalia = """
@@ -65,21 +66,28 @@ internal static class DatosRelacionales
         """;
 
     internal const string RespuestaFiscalia = """
-        (SELECT CASE s.recibido_por_fiscalia WHEN 1 THEN N'Sí' WHEN 0 THEN N'No' END AS [RECIBIDO POR FISCALÍA],
+        (SELECT CASE WHEN s.incompetencia='FUERO' THEN N'No, incompetencia de fuero'
+            WHEN s.incompetencia='INTERNA' THEN N'No, incompetencia interna'
+            WHEN s.recibido_por_fiscalia=1 THEN N'Sí' ELSE N'No' END AS [RECIBIDO POR FISCALÍA],
             CASE s.libertad_ministerial WHEN 1 THEN N'Sí' WHEN 0 THEN N'No' END AS [LIBERTAD MINISTERIAL],
             s.motivo_libertad AS [MOTIVO LIBERTAD],
-            CASE s.audiencia_inicial WHEN 1 THEN N'Sí' WHEN 0 THEN N'No' END AS [AUDIENCIA INICIAL],
-            CASE s.detencion_legal WHEN 1 THEN N'Sí' WHEN 0 THEN N'No' END AS [DETENCIÓN LEGAL],
+            CASE WHEN s.audiencia_pendiente=1 THEN N'Pendiente de celebrarse' WHEN s.audiencia_inicial=1 THEN N'Sí' WHEN s.audiencia_inicial=0 THEN N'No' END AS [AUDIENCIA INICIAL],
+            COALESCE(s.legal_original,CASE s.detencion_legal WHEN 1 THEN N'Sí' WHEN 0 THEN N'No' END) AS [DETENCIÓN LEGAL],
             s.motivo_detencion_ilegal AS [MOTIVO DETENCIÓN ILEGAL],
-            CASE s.vinculacion_proceso WHEN 1 THEN N'Sí' WHEN 0 THEN N'No' END AS [VINCULACIÓN A PROCESO],
+            COALESCE(s.vinculacion_original,CASE s.vinculacion_proceso WHEN 1 THEN N'Sí' WHEN 0 THEN N'No' END) AS [VINCULACIÓN A PROCESO],
             s.motivo_no_vinculacion AS [MOTIVO NO VINCULACIÓN],
             CASE s.prision_preventiva WHEN 1 THEN N'Sí' WHEN 0 THEN N'No' END AS [PRISIÓN PREVENTIVA],
             (SELECT STRING_AGG(CONVERT(nvarchar(max), rm.medida), N'; ') WITHIN GROUP (ORDER BY rm.orden) FROM fiscalia.respuesta_medida rm WHERE rm.entrega=s.entrega AND rm.registro=s.registro) AS [MEDIDA CAUTELAR],
             CASE s.masc WHEN 1 THEN N'Sí' WHEN 0 THEN N'No' END AS [MASC],
             CASE s.procedimiento_abreviado WHEN 1 THEN N'Sí' WHEN 0 THEN N'No' END AS [PROCEDIMIENTO ABREVIADO],
-            CASE s.inicio_juicio_oral WHEN 1 THEN N'Sí' WHEN 0 THEN N'No' END AS [INICIO DE JUICIO ORAL],
+            COALESCE(s.juicio_original,CASE s.inicio_juicio_oral WHEN 1 THEN N'Sí' WHEN 0 THEN N'No' END) AS [INICIO DE JUICIO ORAL],
             s.situacion_conclusion AS [SITUACIÓN O CONCLUSIÓN DEL PROCESO],
-            s.comentarios AS [COMENTARIOS]
+            s.comentarios AS [COMENTARIOS], s.nombre_fgr AS [NOMBRE EN FGR],
+            CASE s.control_detencion WHEN 1 THEN N'Sí' WHEN 0 THEN N'No' END AS [CONTROL DE DETENCIÓN],
+            s.cumplimiento_masc AS [CUMPLIMIENTO MASC],
+            CONVERT(char(10),s.fecha_cumplimiento,103) AS [FECHA DE CUMPLIMIENTO MASC],
+            CASE s.proceso_concluido WHEN 1 THEN N'Sí' WHEN 0 THEN N'No' END AS [PROCESO CONCLUIDO],
+            s.motivo_no_conclusion AS [MOTIVO DE NO CONCLUSIÓN], s.otro_motivo AS [OTRO MOTIVO DE NO CONCLUSIÓN]
          FOR JSON PATH, WITHOUT_ARRAY_WRAPPER)
         """;
 

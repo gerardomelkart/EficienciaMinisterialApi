@@ -60,6 +60,7 @@ try
     builder.Services.AddScoped<CruceRndService>();
     builder.Services.AddScoped<CargaRepository>();
     builder.Services.AddScoped<HistoricoRepository>();
+    builder.Services.AddScoped<HistoricoFiscaliaService>();
     builder.Services.AddScoped<CargaHistoricaService>();
     builder.Services.AddSingleton<ProcesoHistorico>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<ProcesoHistorico>());

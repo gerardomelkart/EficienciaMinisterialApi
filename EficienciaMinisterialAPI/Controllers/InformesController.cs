@@ -31,7 +31,7 @@ public sealed class InformesController(InformePrimerRespondienteRepository infor
                 Corporacion = r.Corporacion, Entidad = r.Entidad, Entrega = r.FolioEntrega,
                 Folio = r.FolioRnd, Nombre = r.NombreDetenido, Fecha = r.FechaDetencion,
                 Cruce = r.EstadoCruce, Coincidencias = r.Coincidencias
-            }, indice, false)).ToList())
+            }, indice, false)).ToList(), incluirFiscalia:false)
             : InformePrimerRespondienteExcel.Crear(informe, tabla);
         return File(archivo,
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

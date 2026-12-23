@@ -136,31 +136,11 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
         var desdeRnd = reglas.DesdeRnd;
         logger.LogInformation("Inicio cruce {Serie}: {Filas} filas en {Grupos} grupos", serie, registros.Count, grupos.Count);
         Etapa("Buscando folios");
-        var cadena = configuration.GetConnectionString("RndDestino");
-        if(string.IsNullOrWhiteSpace(cadena))
-        {
-            throw new InvalidOperationException("Configure ConnectionStrings__RndDestino para consultar las cargas diarias de RND.");
-        }
-        if(!new SqlConnectionStringBuilder(cadena).InitialCatalog.Equals("RND", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException("RndDestino debe apuntar a la base RND del destino DBBridge.");
-        }
-        await using var db = new SqlConnection(cadena);
+        await using var db = AbrirFuente();
         await db.OpenAsync(cancelacion);
-        await using var tx = (SqlTransaction)await db.BeginTransactionAsync();
-        // Mismo recurso y base de DBBridge: una carga no se consulta antes de su commit.
-        var bloqueo = await db.ExecuteScalarAsync<int>("""
-            DECLARE @r int;
-            EXEC @r = sys.sp_getapplock @Resource=@recurso, @LockMode='Shared',
-                @LockOwner='Transaction', @LockTimeout=30000;
-            SELECT @r;
-            """, new { recurso = fa ? "DBBridge_RND_FA" : "DBBridge_RND" }, transaction: tx, commandTimeout: 40);
-        logger.LogInformation("Conexión y bloqueo {Serie}: {Ms} ms", fa ? "RND_FA" : "RND", reloj.ElapsedMilliseconds);
-        if(bloqueo < 0) throw new InvalidOperationException("La carga diaria de RND está en proceso. Intente nuevamente.");
-        var tablas = await db.QueryAsync<string>("SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID('dbo') AND name LIKE 'tablero[_]rnd[_]%'", transaction: tx);
-        var hoy = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, "America/Mexico_City").Date;
-        var tabla = UltimaTabla(tablas, hoy, fa) ?? throw new InvalidOperationException("No existe una carga diaria válida para la serie RND solicitada en el destino.");
-        var columnas = (await db.QueryAsync<string>("SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(@objeto)", new { objeto = "dbo." + tabla }, tx)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        await using var tx = (SqlTransaction)await db.BeginTransactionAsync(cancelacion);
+        var (tabla,columnas) = await FuenteAsync(db,tx,fa);
+        logger.LogInformation("Conexión y bloqueo {Serie}: {Ms} ms", serie, reloj.ElapsedMilliseconds);
         string[] requeridas = ["FOLIO_DETENIDO", "ID_DETENIDO", "ID_DETENCION", "ID_PUESTA_DISPOSICION", "NOMBRE_PR", "APELLIDO_PATERNO_PR", "APELLIDO_MATERNO_PR", "NOMBRE_MP", "APELLIDO_PATERNO_MP", "APELLIDO_MATERNO_MP", "FECHA_DETENCION", "ENTIDAD_DETENCION", "NOMBRE_FISCALIA", "NOMBRE_FUERO", "FECHA_INSERTA"];
         // FA conserva nombres históricos en algunas tablas: DBBridge copia por posición.
         var equivalencias = new Dictionary<string, string>
@@ -339,6 +319,93 @@ public sealed class CruceRndService(IConfiguration configuration, SqlConnectionF
             tabla, registros.Count, grupos.Sum(g => g.Filas.Count),
             grupos.Sum(g => g.Asignacion.Revisiones.Count), reloj.ElapsedMilliseconds);
         return tabla;
+    }
+
+    private SqlConnection AbrirFuente()
+    {
+        var cadena = configuration.GetConnectionString("RndDestino");
+        if(string.IsNullOrWhiteSpace(cadena))
+        {
+            throw new InvalidOperationException("Configure ConnectionStrings__RndDestino para consultar las cargas diarias de RND.");
+        }
+        if(!new SqlConnectionStringBuilder(cadena).InitialCatalog.Equals("RND", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("RndDestino debe apuntar a la base RND del destino DBBridge.");
+        }
+        return new SqlConnection(cadena);
+    }
+
+    private static async Task<(string Tabla, HashSet<string> Columnas)> FuenteAsync(SqlConnection db, SqlTransaction tx, bool fa)
+    {
+        // Mismo recurso y base de DBBridge: una carga no se consulta antes de su commit.
+        var bloqueo = await db.ExecuteScalarAsync<int>("""
+            DECLARE @r int;
+            EXEC @r = sys.sp_getapplock @Resource=@recurso, @LockMode='Shared',
+                @LockOwner='Transaction', @LockTimeout=30000;
+            SELECT @r;
+            """, new { recurso = fa ? "DBBridge_RND_FA" : "DBBridge_RND" }, transaction: tx, commandTimeout: 40);
+        if(bloqueo < 0) throw new InvalidOperationException("La carga diaria de RND está en proceso. Intente nuevamente.");
+        var tablas = await db.QueryAsync<string>("SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID('dbo') AND name LIKE 'tablero[_]rnd[_]%'", transaction: tx);
+        var hoy = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, "America/Mexico_City").Date;
+        var tabla = UltimaTabla(tablas, hoy, fa) ?? throw new InvalidOperationException("No existe una carga diaria válida para la serie RND solicitada en el destino.");
+        var columnas = (await db.QueryAsync<string>("SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(@objeto)", new { objeto = "dbo." + tabla }, tx)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return (tabla,columnas);
+    }
+
+    // Solo se agregan destinos. Nunca se reemplaza el cruce que respalda una entrega.
+    internal async Task<(int Estatales,int Federales,int EnRevision)> ActualizarDestinosAsync(int usuario, CancellationToken token)
+    {
+        await using var em=await factory.AbrirAsync();
+        var claves=await em.QueryAsync<string>("SELECT DISTINCT folio FROM fiscalia.origen",commandTimeout:120);
+        using var autoridades=new DataTable();
+        foreach(var campo in new[]{"folio","persona","detencion","autoridad"}) autoridades.Columns.Add(campo,typeof(string));
+        await using(var db=AbrirFuente())
+        {
+            await db.OpenAsync(token);
+            await using var consulta=(SqlTransaction)await db.BeginTransactionAsync(token);
+            var (tabla,columnas)=await FuenteAsync(db,consulta,false);
+            var folio=columnas.Contains("RND_FOLIO_BUSQUEDA")?"r.RND_FOLIO_BUSQUEDA":"TRIM(r.FOLIO_DETENIDO)";
+            await db.ExecuteAsync("SET ARITHABORT ON; CREATE TABLE #folios(folio nvarchar(40) COLLATE Latin1_General_100_BIN2 PRIMARY KEY);",transaction:consulta);
+            await CopiarClavesAsync(db,consulta,"#folios","folio",claves);
+            var fuente=await db.QueryAsync<(string Folio,string Persona,string Detencion,string Autoridad)>(new CommandDefinition($"""
+                WITH ultimas AS (
+                    SELECT f.folio,CONVERT(nvarchar(80),r.ID_DETENIDO) persona,CONVERT(nvarchar(80),r.ID_DETENCION) detencion,
+                        TRIM(COALESCE(r.NOMBRE_FISCALIA,N'')) autoridad,
+                        DENSE_RANK() OVER(PARTITION BY f.folio,r.ID_DETENIDO,r.ID_DETENCION ORDER BY TRY_CONVERT(datetime2,r.FECHA_INSERTA) DESC) posicion
+                    FROM #folios f JOIN dbo.[{tabla}] r ON {folio}=f.folio COLLATE Latin1_General_100_CI_AI
+                    WHERE r.ID_DETENIDO IS NOT NULL AND r.ID_DETENCION IS NOT NULL
+                )
+                SELECT DISTINCT folio,persona,detencion,autoridad FROM ultimas WHERE posicion=1;
+                """,transaction:consulta,commandTimeout:180,cancellationToken:token));
+            foreach(var f in fuente) autoridades.Rows.Add(f.Folio,f.Persona,f.Detencion,f.Autoridad);
+            await consulta.CommitAsync(token);
+        }
+        await using var tx=(SqlTransaction)await em.BeginTransactionAsync(token);
+        await em.ExecuteAsync("""
+            CREATE TABLE #autoridades(folio nvarchar(40) COLLATE database_default,persona nvarchar(80) COLLATE database_default,
+                detencion nvarchar(80) COLLATE database_default,autoridad nvarchar(max) COLLATE Latin1_General_100_CI_AI);
+            """,transaction:tx);
+        await DatosRelacionales.CopiarAsync(em,tx,autoridades,"#autoridades");
+        var cambios=await em.QuerySingleAsync<(int,int,int)>(new CommandDefinition("""
+            SELECT o.folio,o.id_detenido,o.id_detencion,
+                CASE WHEN COUNT(*)=COUNT(a.tipo) AND MIN(a.tipo)=MAX(a.tipo) THEN MIN(a.tipo) END tipo
+            INTO #cambios
+            FROM fiscalia.origen o JOIN #autoridades x ON x.folio=o.folio AND x.persona=o.id_detenido AND x.detencion=o.id_detencion
+            LEFT JOIN catalogo.autoridad_fiscalia a ON a.nombre=x.autoridad
+            GROUP BY o.folio,o.id_detenido,o.id_detencion;
+            DECLARE @nuevos TABLE(tipo char(1));
+            INSERT fiscalia.destino(folio,id_detenido,id_detencion,tipo,origen)
+            OUTPUT inserted.tipo INTO @nuevos
+            SELECT c.folio,c.id_detenido,c.id_detencion,c.tipo,'RND' FROM #cambios c
+            WHERE c.tipo IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM fiscalia.destino d WITH(UPDLOCK,HOLDLOCK)
+                WHERE d.folio=c.folio AND d.id_detenido=c.id_detenido AND d.id_detencion=c.id_detencion AND d.tipo=c.tipo);
+            INSERT seguridad.bitacora(id_usuario,accion) VALUES(@usuario,'ACTUALIZAR_DESTINOS_FISCALIA');
+            SELECT COUNT(CASE WHEN tipo='E' THEN 1 END),COUNT(CASE WHEN tipo='F' THEN 1 END),
+                (SELECT COUNT(*) FROM #cambios WHERE tipo IS NULL) FROM @nuevos;
+            """,new {usuario},tx,180,cancellationToken:token));
+        await tx.CommitAsync(token);
+        return cambios;
     }
 
     private static async Task CopiarClavesAsync(SqlConnection db, SqlTransaction tx, string tabla, string columna, IEnumerable<string> claves)

@@ -6,26 +6,40 @@ namespace EficienciaMinisterialAPI.Services;
 
 internal static class SeguimientoExcel
 {
-    internal static readonly string[] Columnas = ["Entidad", "Número", "Coincidencias en RND", "Corporación", "Nombre informado", "Fecha de detención informada", "Folio RND", "Número de detenido", "Número de detención", "Nombre en RND", "Fecha de detención en RND", "Municipio de detención", "Tipo de fuero", "Número de puesta a disposición", "Autoridad receptora", "Motivo de detención", "Tipo de detención", "Recibido por Fiscalía", "Libertad ministerial", "Motivo de libertad", "Audiencia inicial", "Detención legal", "Motivo de detención ilegal", "Vinculación a proceso", "Motivo de no vinculación", "Prisión preventiva", "Medida cautelar", "MASC", "Procedimiento abreviado", "Inicio de juicio", "Conclusión del proceso", "Comentarios", "Entrega de primer respondiente", "Folio RND informado", "Cruce RND", "Entrega de Fiscalía", "Método de localización RND"];
+    private static readonly string[] Base = ["Entidad", "Número", "Coincidencias en RND", "Corporación", "Nombre informado", "Fecha de detención informada", "Folio RND", "Número de detenido", "Número de detención", "Nombre en RND", "Fecha de detención en RND", "Municipio de detención", "Tipo de fuero", "Número de puesta a disposición", "Autoridad receptora", "Motivo de detención", "Tipo de detención", "Recibido por Fiscalía", "Libertad ministerial", "Motivo de libertad", "Audiencia inicial", "Detención legal", "Motivo de detención ilegal", "Vinculación a proceso", "Motivo de no vinculación", "Prisión preventiva", "Medida cautelar", "MASC", "Procedimiento abreviado", "Inicio de juicio", "Conclusión del proceso", "Comentarios", "Entrega de primer respondiente", "Folio RND informado", "Cruce RND", "Entrega de Fiscalía", "Método de localización RND"];
+
+    private static readonly string[] Exclusivos = FiscaliaFederal.Campos.Except(PlantillaFiscaliaService.Respuesta).ToArray();
+    private static readonly string[] Titulos = ["Nombre en FGR","Control de detención","Cumplimiento MASC",
+        "Fecha de cumplimiento MASC","Proceso concluido","Motivo de no conclusión","Otro motivo de no conclusión"];
+    internal static readonly string[] Columnas = [..Base[..17],"Fiscalía","Estado del seguimiento",..Base[17..],..Titulos];
 
     internal static string[] Proyectar(Fila r, int indice, bool incluirFiscalia)
     {
         var respuestas=!incluirFiscalia || r.Datos==null ? null : JsonSerializer.Deserialize<Dictionary<string,string>>(r.Datos);
         var cruces = JsonSerializer.Deserialize<List<CoincidenciaRnd>>(r.Coincidencias ?? "[]") ?? [];
         string Campo(Func<CoincidenciaRnd,string?> campo) => string.Join("\n", cruces.Select(campo));
-        return new string[] {r.Entidad,(indice+1).ToString(),cruces.Count.ToString(),
+        var comunes = new string[] {r.Entidad,(indice+1).ToString(),cruces.Count.ToString(),
             r.Corporacion,r.Nombre,r.Fecha.ToString("yyyy-MM-dd"),Campo(c=>c.Folio),Campo(c=>c.IdDetenido),
             Campo(c=>c.IdDetencion),Campo(c=>c.NombrePr),Campo(c=>c.FechaDetencion?.ToString("yyyy-MM-dd")),
             Campo(c=>c.Municipio),Campo(c=>c.Fuero),Campo(c=>c.IdPuesta),Campo(c=>c.Autoridad),Campo(c=>c.Motivo),Campo(c=>c.Tipo)}
             .Concat(PlantillaFiscaliaService.Respuesta.Select(c=>respuestas?.GetValueOrDefault(c) ?? ""))
-            .Concat(new[]{r.Entrega,r.Folio,ExcelCargaService.EstadoLegible(r.Cruce),!incluirFiscalia ? "" : r.FolioFiscalia ?? (r.Cruce=="LOCALIZADO"?"Pendiente":"No aplica"),string.Join(", ", cruces.Select(c=>c.Metodo).Distinct())}).ToArray();
+            .Concat(new[]{r.Entrega,r.Folio,ExcelCargaService.EstadoLegible(r.Cruce),!incluirFiscalia ? "" : r.FolioFiscalia ?? (r.Fiscalia!=null?"Pendiente":"No aplica"),string.Join(", ", cruces.Select(c=>c.Metodo).Distinct())}).ToArray();
+        if(!incluirFiscalia) return comunes;
+        var autoridad=r.Fiscalia switch { "E"=>"Estatal","F"=>"Federal (FGR)",_=>"Sin asignación" };
+        var estado=r.Incompetencia switch
+        {
+            "FUERO"=>"Incompetencia","INTERNA"=>"Incompetencia interna",
+            _=>r.FolioFiscalia!=null?"Respondido":r.Fiscalia!=null?"Pendiente":"No aplica"
+        };
+        return [..comunes[..17],autoridad,estado,..comunes[17..],..Exclusivos.Select(c=>respuestas?.GetValueOrDefault(c) ?? "")];
     }
 
-    internal static byte[] Crear(List<string[]> filas)
+    internal static byte[] Crear(List<string[]> filas, bool incluirFiscalia=true)
     {
+        var encabezados=incluirFiscalia?Columnas:Base;
         using var libro=new XLWorkbook();
         var hoja=libro.AddWorksheet("Seguimiento ministerial");
-        hoja.Cell(2,1).InsertData(new[]{Columnas});
+        hoja.Cell(2,1).InsertData(new[]{encabezados});
         if (filas.Count > 0) hoja.Cell(3,1).InsertData(filas);
         void Encabezado(int desde, int hasta, string titulo, XLColor color)
         {
@@ -36,15 +50,16 @@ internal static class SeguimientoExcel
         }
         Encabezado(1, 6, "Información reportada por primer respondiente", EstiloExcel.Guinda);
         Encabezado(7, 17, "Registro Nacional de Detenciones", EstiloExcel.Dorado);
-        Encabezado(18, 32, "Seguimiento de Fiscalía", EstiloExcel.Verde);
-        Encabezado(33, Columnas.Length, "Control de entregas", EstiloExcel.Control);
+        Encabezado(18, incluirFiscalia?34:32, "Seguimiento de Fiscalía", EstiloExcel.Verde);
+        Encabezado(incluirFiscalia?35:33, incluirFiscalia?39:37, "Control de entregas", EstiloExcel.Control);
+        if(incluirFiscalia) Encabezado(40,encabezados.Length,"Datos adicionales de FGR",EstiloExcel.Verde);
         hoja.Range(3,3, Math.Max(3, filas.Count+2),17).Style.Alignment.WrapText = true;
         hoja.Row(1).Height = 26;
         hoja.Row(2).Height = 32;
         hoja.Row(2).Style.Alignment.WrapText = true;
         hoja.SheetView.FreezeRows(2);
-        hoja.Range(2, 1, filas.Count + 2, Columnas.Length).SetAutoFilter();
-        hoja.Columns(1, Columnas.Length).Width = 26;
+        hoja.Range(2, 1, filas.Count + 2, encabezados.Length).SetAutoFilter();
+        hoja.Columns(1, encabezados.Length).Width = 26;
         hoja.Column(7).Width = 36;
         var diccionario = libro.AddWorksheet("Diccionario de datos");
         string[][] definiciones = [
@@ -82,6 +97,10 @@ internal static class SeguimientoExcel
             ["Motivo de la conclusión del proceso penal", "Conclusión del proceso", "Texto", "Conforme a las bases de datos internas de la Fiscalía/Procuraduría General de Justicia Estatal, describir la razón por la que se dio por concluido el proceso penal de la persona registrada en el RND. Ejemplo: MASC, Criterio de Oportunidad, Incompetencia, Sentencia, Suspención Condicional, Sobreseimiento."],
             ["Comentarios", "Comentarios", "Texto", "Comentarios adicionales o aclaraciones de la Fiscalía/Procuraduría General de Justicia Estatal a la búsqueda de la persona registrada en el RND en sus bases de datos internas."]
         ];
+        if(incluirFiscalia)
+            definiciones=[..definiciones,["Fiscalía","Fiscalía","Texto","Seguimiento estatal o federal de la misma detención."],
+                ["Estado del seguimiento","Estado del seguimiento","Texto","La incompetencia de fuero cierra la parte federal y habilita el seguimiento estatal."],
+                ..Titulos.Select(c=>new[]{c,c,c.StartsWith("Fecha")?"Fecha":"Texto","Información adicional reportada por la FGR."})];
         diccionario.Cell(1,1).InsertData(definiciones);
         EstiloExcel.Encabezado(diccionario, 4);
         diccionario.Columns(1,3).Width = 32;
@@ -101,6 +120,8 @@ internal static class SeguimientoExcel
         public string Nombre {get;set;}="";
         public DateTime Fecha {get;set;}
         public string Cruce {get;set;}="";
+        public string? Fiscalia {get;set;}
+        public string? Incompetencia {get;set;}
         public string? FolioFiscalia {get;set;}
         public string? Coincidencias {get;set;}
         public string? Datos {get;set;}

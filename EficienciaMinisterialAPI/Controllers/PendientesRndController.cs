@@ -293,10 +293,10 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
             return Conflict(new { mensaje = $"La referencia {referenciaEnConflicto} coincide con un registro de otra quincena." });
         await db.ExecuteAsync($"""
             SELECT r.id, r.folio_rnd,r.nombre_detenido,r.fecha_detencion,r.entidad,r.estado_cruce,
-                CAST({DatosRelacionales.CoincidenciasRnd} AS nvarchar(max)) AS coincidencias
+                (SELECT m.folio,m.id_detenido,m.id_detencion FROM primer_respondiente.coincidencia_rnd m WHERE m.registro=r.id ORDER BY m.orden FOR JSON PATH) AS coincidencias
             INTO #OrigenFiscalia
             FROM primer_respondiente.registro r JOIN #CambiosRnd x ON x.id=r.id
-            JOIN fiscalia.respuesta s ON s.registro=r.id AND s.vigente=1;
+            WHERE EXISTS (SELECT 1 FROM fiscalia.respuesta s WHERE s.registro=r.id AND s.vigente=1);
             """, transaction: tx);
         await db.ExecuteAsync("""
             UPDATE r SET folio_rnd_original=COALESCE(r.folio_rnd_original,r.folio_rnd),
@@ -317,7 +317,7 @@ public sealed class PendientesRndController(SqlConnectionFactory factory, CruceR
             SELECT r.id FROM primer_respondiente.registro r JOIN #OrigenFiscalia a ON a.id=r.id
             WHERE EXISTS (
                 SELECT r.folio_rnd,r.nombre_detenido,r.fecha_detencion,r.entidad,CASE WHEN r.estado_cruce='POR_REVISAR' THEN 'NO_LOCALIZADO' ELSE r.estado_cruce END,
-                    CAST({DatosRelacionales.CoincidenciasRnd} AS nvarchar(max))
+                    (SELECT m.folio,m.id_detenido,m.id_detencion FROM primer_respondiente.coincidencia_rnd m WHERE m.registro=r.id ORDER BY m.orden FOR JSON PATH)
                 EXCEPT SELECT a.folio_rnd,a.nombre_detenido,a.fecha_detencion,a.entidad,CASE WHEN a.estado_cruce='POR_REVISAR' THEN 'NO_LOCALIZADO' ELSE a.estado_cruce END,a.coincidencias
             )
             """, new { }, "CAMBIO_RND");

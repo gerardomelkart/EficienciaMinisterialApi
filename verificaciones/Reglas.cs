@@ -878,4 +878,52 @@ Probar("La carga ordinaria deduce la entidad vacía y verifica el alcance", () =
     Ver(Leer(Libro("MC/FC/004/05102026/0068","Prueba",entidad:""),usuario,catalogo).Errores.Any(),
         "Permitió una entidad ajena");
 });
+Probar("FGR tiene 19 campos propios, listas y no admite la plantilla estatal", () =>
+{
+    var fecha = new DateTime(2026,11,1);
+    var fila = new FilaInformePr { IdRegistro=1,PeriodoInicio=fecha,PeriodoFin=fecha.AddDays(14),FechaDetencion=fecha };
+    using var libro = new XLWorkbook(new MemoryStream(PlantillaFiscaliaService.Crear([fila],[],acumulada:true,federal:true)));
+    var hoja = libro.Worksheet("Seguimiento");
+    Ver(hoja.Cell(2,11).GetString()=="NOMBRE EN FGR" && hoja.Cell(2,29).GetString()=="COMENTARIOS","Faltan campos federales.");
+    Ver(hoja.Column(42).IsHidden && hoja.Column(43).IsHidden,"Referencias visibles");
+    VerColor(hoja.Cell(2,11),"#22594D");
+    VerColor(hoja.Cell(2,30),"#785C36");
+    hoja.Cell(3,12).Value="No";
+    Ver(ValidacionFiscalia.Revisar(libro,[fila],[],acumulada:true).Errores.Any(),"La plantilla federal pasó como estatal.");
+    using var estatal = new XLWorkbook(new MemoryStream(PlantillaFiscaliaService.Crear([fila],[],acumulada:true)));
+    Ver(ValidacionFiscalia.Revisar(estatal,[fila],[],acumulada:true,federal:true).Errores.Any(),"Aceptó plantilla estatal como federal.");
+});
+Probar("FGR distingue tipos de incompetencia y rechaza una respuesta ambigua", () =>
+{
+    var fecha = new DateTime(2026,11,1);
+    var fila = new FilaInformePr { IdRegistro=1,PeriodoInicio=fecha,PeriodoFin=fecha.AddDays(14),FechaDetencion=fecha };
+    using var libro = new XLWorkbook(new MemoryStream(PlantillaFiscaliaService.Crear([fila],[],acumulada:true,federal:true)));
+    var celda = libro.Worksheet(1).Cell(3,12);
+    foreach(var respuesta in new[]{"NO, INCOMPETENCIA DE FUERO","No, incompetencia interna","No"})
+    {
+        celda.Value=respuesta;
+        var v=ValidacionFiscalia.Revisar(libro,[fila],[],acumulada:true,federal:true);
+        Ver(v.Errores.Count==0 && v.NoRecibidos==1,"Rechazó respuesta válida de FGR.");
+    }
+    celda.Value="Incompetencia";
+    Ver(ValidacionFiscalia.Revisar(libro,[fila],[],acumulada:true,federal:true).Errores.Any(e=>e.Fila==3),"Aceptó incompetencia ambigua.");
+});
+Probar("FGR valida la fecha de cumplimiento y conserva la bandera de edición", () =>
+{
+    var fecha = new DateTime(2026,11,1);
+    var fila = new FilaInformePr { IdRegistro=1,PeriodoInicio=fecha,PeriodoFin=fecha.AddDays(14),FechaDetencion=fecha,
+        VersionFiscalia=17, RespuestaFiscalia="""{"RECIBIDO POR FISCALÍA":"Sí","LIBERTAD MINISTERIAL":"No","AUDIENCIA INICIAL":"Pendiente de celebrarse"}""" };
+    using var libro = new XLWorkbook(new MemoryStream(PlantillaFiscaliaService.Crear([fila],[],acumulada:true,federal:true)));
+    var hoja=libro.Worksheet(1);
+    hoja.Cell(3,22).Value="Sí";
+    hoja.Cell(3,23).Value="DIFERIDO";
+    hoja.Cell(3,24).Value="31/02/2026";
+    ValidacionFiscalia Revisar(bool editar) => ValidacionFiscalia.Revisar(libro,[fila],[],acumulada:true,actualizaciones:editar,federal:true);
+    Ver(Revisar(true).Errores.Any(e=>e.Campo=="FECHA DE CUMPLIMIENTO MASC"),"Aceptó fecha inválida.");
+    hoja.Cell(3,24).Value=fecha;
+    Ver(Revisar(false).Errores.Any(),"Permitió editar sin autorización.");
+    Ver(Revisar(true).Errores.Count==0,"Rechazó fecha de Excel.");
+    fila.VersionFiscalia=18;
+    Ver(Revisar(true).Errores.Any(),"Aceptó una versión vencida.");
+});
 Environment.ExitCode = fallos == 0 ? 0 : 1;

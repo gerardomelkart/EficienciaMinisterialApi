@@ -115,7 +115,7 @@ public sealed class FiscaliasController(PlantillaFiscaliaService plantillas) : C
                 return Conflict(new { mensaje = revision.Errores.FirstOrDefault()?.Detalle ?? "Revise el archivo antes de confirmar.", revision });
             }
             var (filas, opciones, actualizaciones) = await plantillas.ObtenerDatosAsync(usuarioCarga);
-            var resultado = ValidacionFiscalia.Revisar(libro, filas, opciones, acumulada: true, actualizaciones: actualizaciones);
+            var resultado = ValidacionFiscalia.Revisar(libro, filas, opciones, acumulada: true, actualizaciones: actualizaciones, federal: PlantillaFiscaliaService.EsNacional(usuarioCarga));
             byte[]? previo = null;
             if(resultado.Errores.Count == 0)
             {
@@ -123,7 +123,7 @@ public sealed class FiscaliasController(PlantillaFiscaliaService plantillas) : C
                 var entidadAcuse = usuarioCarga.Ambito == "ESTATAL" ? usuarioCarga.Entidad : null;
                 previo = AcuseCargaService.CrearFiscalia(new(0, procesadas.Min(f => f.PeriodoInicio),
                     procesadas.Max(f => f.PeriodoFin), DateTime.UtcNow, resultado.Recibidos, resultado.NoRecibidos, entidadAcuse)
-                    { Acumulada = true, Alcance = string.Join(", ", procesadas.Select(f => f.Entidad).Distinct().Order()) },
+                    { Acumulada = true, Alcance = (entidadAcuse.HasValue ? "Estatal · " : "FGR · ") + string.Join(", ", procesadas.Select(f => f.Entidad).Distinct().Order()) },
                     previo: true);
             }
             return Ok(new { resultado.Omitidos, resultado.Esperados, resultado.Recibidos, resultado.NoRecibidos, resultado.Errores, previo });

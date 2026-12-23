@@ -33,11 +33,14 @@ public sealed class HistorialController(SqlConnectionFactory factory) : Controll
         UNION ALL
         SELECT CONVERT(varchar(36), e.id), N'Fiscalía', CONCAT('EM-FIS-',YEAR(e.inicio),'-',e.id),
             e.usuario, u.usuario, e.inicio, e.fin, e.fecha, e.recibidos+e.no_recibidos,
-            COALESCE({DatosRelacionales.EntidadesEntregaFiscalia},n.nombre,N'Entidad sin registro'), 0, e.recibidos, e.acumulada, e.entidad
+            CONCAT(CASE WHEN e.historica=1 THEN N'Histórico · ' ELSE N'' END,
+                CASE WHEN e.entidad IS NULL THEN N'FGR · ' ELSE N'Estatal · ' END,
+                COALESCE({DatosRelacionales.EntidadesEntregaFiscalia},n.nombre,N'Entidad sin registro')), 0, e.recibidos, e.acumulada, e.entidad
         FROM fiscalia.entrega e JOIN seguridad.usuario u ON u.id=e.usuario
         LEFT JOIN catalogo.entidad n ON n.id=e.entidad
         WHERE e.vigente=1 AND e.reabierta=0
-          AND (@Rol='SUPER_USUARIO' OR (@Rol='CONSULTA' AND @ModuloConsulta IN ('FISCALIA','AMBOS') AND (@Ambito='NACIONAL' OR e.entidad=@EntidadConsulta))
+          AND (@Rol='SUPER_USUARIO' OR (@Rol='CONSULTA' AND @ModuloConsulta IN ('FISCALIA','AMBOS') AND
+              ((@Ambito='NACIONAL' AND (@ModuloConsulta='AMBOS' OR e.entidad IS NULL)) OR e.entidad=@EntidadConsulta))
               OR (@Rol='FISCALIA' AND (
                   (@Ambito='ESTATAL' AND e.entidad=@EntidadConsulta)
                   OR (@Ambito='NACIONAL' AND e.entidad IS NULL AND e.usuario=@UsuarioActivo))))

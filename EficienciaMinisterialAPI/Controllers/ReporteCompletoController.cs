@@ -13,7 +13,9 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
 {
     private UsuarioInfo Usuario => (UsuarioInfo)HttpContext.Items["Usuario"]!;
     private bool Nacional => Usuario.Rol == "SUPER_USUARIO" || Usuario.Ambito == "NACIONAL";
-    private object Alcance(DateTime? inicio=null, byte? entidad=null, string? corporacion=null, int? anio=null, int? mes=null, int? quincena=null) => new { nacional=Nacional, asignada=Usuario.Entidad,
+    private bool AmbasFiscalias => Usuario.Rol=="SUPER_USUARIO" || (Usuario.Rol=="CONSULTA" && Usuario.ModuloConsulta=="AMBOS" && Nacional);
+    private object Alcance(DateTime? inicio=null, byte? entidad=null, string? corporacion=null, int? anio=null, int? mes=null, int? quincena=null, string? fiscalia=null) => new { nacional=Nacional, asignada=Usuario.Entidad,
+        ambos=AmbasFiscalias, fiscalia,
         institucion=Usuario.Institucion, inicio=inicio?.Date, entidad, corporacion, anio, mes, quincena };
     private const string Uniones = """
         FROM primer_respondiente.carga c JOIN primer_respondiente.registro r ON c.id=r.id_carga
@@ -31,7 +33,7 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
         var periodos=await db.QueryAsync<PeriodoInfo>("SELECT DISTINCT c.periodo_inicio Inicio,c.periodo_fin Fin "+Fuente+" ORDER BY Inicio DESC",Alcance());
         var entidades=await db.QueryAsync("SELECT DISTINCT e.id,e.nombre "+Fuente+" ORDER BY e.nombre",Alcance());
         var corporaciones=await db.QueryAsync("SELECT DISTINCT i.codigo,i.nombre "+Fuente+" ORDER BY i.nombre",Alcance());
-        return Ok(new {periodos,entidades,corporaciones,nacional=Nacional});
+        return Ok(new {periodos,entidades,corporaciones,nacional=Nacional,ambasFiscalias=AmbasFiscalias});
     }
 
     [HttpGet("tablero-presidencial/filtros")]
@@ -115,22 +117,26 @@ public sealed class ReporteCompletoController(SqlConnectionFactory factory) : Co
     }
 
     [HttpGet]
-    public async Task<IActionResult> Consultar(DateTime? inicio=null, byte? entidad=null, bool excel=false, string? corporacion=null, string? texto=null, int? anio=null, int? mes=null, int? quincena=null)
+    public async Task<IActionResult> Consultar(DateTime? inicio=null, byte? entidad=null, bool excel=false, string? corporacion=null, string? texto=null, int? anio=null, int? mes=null, int? quincena=null, string? fiscalia=null)
     {
+        if(fiscalia!=null && (!AmbasFiscalias || fiscalia is not ("F" or "E"))) return BadRequest();
         if((inicio is null && anio is null) || anio is < 1 or > 9999 || mes is < 1 or > 12 || quincena is < 1 or > 2 || (!Nacional && entidad.HasValue && entidad!=Usuario.Entidad)) return BadRequest();
         await using var db=await factory.AbrirAsync();
         var registros=await db.QueryAsync<SeguimientoExcel.Fila>($"""
             WITH base AS (SELECT r.id,c.folio Entrega,r.folio_rnd Folio,r.nombre_detenido Nombre,r.fecha_detencion Fecha,
                 e.nombre Entidad,i.nombre Corporacion,r.estado_cruce Cruce,{DatosRelacionales.CoincidenciasRnd} Coincidencias,r.fila
             """+" "+Fuente+" AND (@inicio IS NULL OR c.periodo_inicio=@inicio) AND (@anio IS NULL OR YEAR(c.periodo_inicio)=@anio) AND (@mes IS NULL OR MONTH(c.periodo_inicio)=@mes) AND (@quincena IS NULL OR CASE WHEN DAY(c.periodo_inicio)<=15 THEN 1 ELSE 2 END=@quincena) AND (@entidad IS NULL OR r.entidad=@entidad) AND (@corporacion IS NULL OR c.institucion=@corporacion)) "+$"""
-            SELECT b.*, f.folio FolioFiscalia,f.datos Datos
-            FROM base b OUTER APPLY (
-                SELECT TOP (1) CONCAT('EM-FIS-',YEAR(t.inicio),'-',t.id) folio,{DatosRelacionales.RespuestaFiscalia} datos
-                FROM fiscalia.respuesta s JOIN fiscalia.entrega t ON s.entrega=t.id
-                WHERE s.registro=b.id AND s.vigente=1 AND t.vigente=1 AND (@nacional=1 OR t.entidad=@asignada OR t.entidad IS NULL)
-                ORDER BY CASE WHEN t.entidad IS NULL THEN 1 ELSE 0 END, t.id DESC
-            ) f ORDER BY b.Entidad,b.Corporacion,b.Entrega,b.fila,f.folio
-            """,Alcance(inicio,entidad,corporacion,anio,mes,quincena),commandTimeout:180);
+            SELECT b.*, d.tipo Fiscalia, s.incompetencia,
+                CASE WHEN t.id IS NOT NULL THEN CONCAT('EM-FIS-',YEAR(t.inicio),'-',t.id) END FolioFiscalia,
+                CASE WHEN t.id IS NOT NULL THEN {DatosRelacionales.RespuestaFiscalia} END Datos
+            FROM base b
+            LEFT JOIN fiscalia.seguimiento d ON d.registro=b.id
+                AND (@ambos=1 OR d.tipo=CASE WHEN @nacional=1 THEN 'F' ELSE 'E' END)
+            LEFT JOIN fiscalia.respuesta s ON s.registro=b.id AND s.tipo=d.tipo AND s.vigente=1
+            LEFT JOIN fiscalia.entrega t ON s.entrega=t.id AND t.vigente=1 AND (@nacional=1 OR t.entidad=@asignada)
+            WHERE (@ambos=1 OR d.tipo IS NOT NULL) AND (@fiscalia IS NULL OR d.tipo=@fiscalia)
+            ORDER BY b.Entidad,b.Corporacion,b.Entrega,b.fila,d.tipo
+            """,Alcance(inicio,entidad,corporacion,anio,mes,quincena,fiscalia),commandTimeout:180);
         var busqueda=texto?.Trim();
         var comparador=System.Globalization.CultureInfo.GetCultureInfo("es-MX").CompareInfo;
         var filas=registros.Select((r, indice)=>SeguimientoExcel.Proyectar(r, indice, true)).Where(fila=>string.IsNullOrEmpty(busqueda) || fila.Any(valor=>

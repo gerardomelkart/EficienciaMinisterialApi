@@ -11,7 +11,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
         || (usuario.Rol == "FISCALIA" && (usuario.Ambito == "NACIONAL"
             || (usuario.Ambito == "ESTATAL" && usuario.Entidad is >= 1 and <= 32)));
 
-    private static bool EsNacional(UsuarioInfo usuario) =>
+    internal static bool EsNacional(UsuarioInfo usuario) =>
         usuario.Ambito == "NACIONAL" || (usuario.Rol == "SUPER_USUARIO" && usuario.Entidad is null);
 
     private static object Alcance(UsuarioInfo usuario) => new
@@ -36,7 +36,8 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
         "((@Nacional=1 AND t.entidad IS NULL) OR (@Nacional=0 AND t.entidad=@Entidad))";
     private static readonly string OrigenVigente = $"""
         FROM primer_respondiente.carga c JOIN primer_respondiente.registro r ON r.id_carga=c.id
-        LEFT JOIN fiscalia.respuesta s ON s.registro=r.id AND s.vigente=1
+        JOIN fiscalia.seguimiento d ON d.registro=r.id AND d.tipo=CASE WHEN @Nacional=1 THEN 'F' ELSE 'E' END
+        LEFT JOIN fiscalia.respuesta s ON s.registro=r.id AND s.vigente=1 AND s.tipo=d.tipo
         LEFT JOIN fiscalia.entrega t ON t.id=s.entrega
         """;
     private static readonly string Incluir = $"""
@@ -65,9 +66,12 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
             """, Alcance(usuario));
         return new
         {
+            federal = EsNacional(usuario),
             actualizacionesPermitidas = await datos.ReadSingleAsync<bool>(),
             disponibles = await datos.ReadSingleAsync<long>(),
-            entregas = await datos.ReadAsync<Entrega>()
+            entregas = (await datos.ReadAsync<Entrega>()).Select(e=>new {
+                e.Id,e.Folio,fecha=DateTime.SpecifyKind(e.Fecha,DateTimeKind.Utc),e.Registros
+            })
         };
     }
 
@@ -75,7 +79,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
     {
         var datos = await ObtenerDatosAsync(usuario, incluirRnd: true);
         if(datos.Filas.Count == 0) return null;
-        var archivo = Crear(datos.Filas, datos.Opciones, acumulada: true, actualizaciones: datos.Actualizaciones);
+        var archivo = Crear(datos.Filas, datos.Opciones, acumulada: true, actualizaciones: datos.Actualizaciones, federal: EsNacional(usuario));
         await using var db = await factory.AbrirAsync();
         await db.ExecuteAsync("INSERT seguridad.bitacora(id_usuario, accion) VALUES(@id, 'DESCARGAR_PLANTILLA_FISCALIA');", new { id = usuario.Id });
         return archivo;
@@ -104,7 +108,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
             JOIN catalogo.institucion i ON i.codigo=c.institucion
             JOIN catalogo.entidad e ON e.id=r.entidad
             OUTER APPLY (
-                SELECT TOP (1) a.id FROM fiscalia.aviso_recarga a WHERE a.registro=r.id
+                SELECT TOP (1) a.id FROM fiscalia.aviso_recarga a JOIN fiscalia.entrega av ON av.id=a.entrega WHERE a.registro=r.id AND ((@Nacional=1 AND av.entidad IS NULL) OR av.entidad=@Entidad)
                 ORDER BY a.id DESC
             ) aviso
             WHERE {Incluir}
@@ -123,6 +127,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
     public sealed record Entrega(long Id, DateTime Inicio, DateTime Fin, DateTime Fecha, int Recibidos, int NoRecibidos, byte? Entidad, bool Acumulada = false)
     {
         public int Omitidos { get; init; }
+        public int Registros => Recibidos + NoRecibidos;
         public string? Alcance { get; init; }
         public string Folio => $"EM-FIS-{Inicio:yyyy}-{Id}";
     }
@@ -136,7 +141,9 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
             new { id, super = usuario.Rol == "SUPER_USUARIO", nacional = EsNacional(usuario), usuario.Entidad });
         if(entrega == null) return null;
         var alcance = await db.QuerySingleAsync<string?>($"""
-            SELECT COALESCE({DatosRelacionales.EntidadesEntregaFiscalia},n.nombre)
+            SELECT CONCAT(CASE WHEN e.historica=1 THEN N'Histórico · ' ELSE N'' END,
+                CASE WHEN e.entidad IS NULL THEN N'FGR · ' ELSE N'Estatal · ' END,
+                COALESCE({DatosRelacionales.EntidadesEntregaFiscalia},n.nombre))
             FROM fiscalia.entrega e LEFT JOIN catalogo.entidad n ON n.id=e.entidad WHERE e.id=@id;
             """, new { id });
         return entrega with { Alcance = alcance };
@@ -160,7 +167,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
         }
 
         var (filas, opciones, actualizaciones) = await LeerAsync(usuario, db, tx);
-        var revision = ValidacionFiscalia.Revisar(libro, filas, opciones, acumulada: true, actualizaciones: actualizaciones);
+        var revision = ValidacionFiscalia.Revisar(libro, filas, opciones, acumulada: true, actualizaciones: actualizaciones, federal: EsNacional(usuario));
         if(revision.Errores.Count != 0) return (null, revision);
         var procesadas = filas.Where(f => revision.Respuestas.ContainsKey(f.IdRegistro)).ToList();
         var inicio = procesadas.Min(f => f.PeriodoInicio);
@@ -173,6 +180,19 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
             VALUES(@inicio,@fin,@entidad,@usuario,@recibidos,@noRecibidos,@huella,1);
             SELECT {CamposEntrega} FROM fiscalia.entrega WHERE id=SCOPE_IDENTITY();
             """, new { inicio, fin, entidad, usuario = usuario.Id, revision.Recibidos, revision.NoRecibidos, huella }, tx);
+        var tipo = entidad == null ? "F" : "E";
+        foreach(var lote in procesadas.Where(f => f.VersionFiscalia.HasValue).Select(f => f.IdRegistro).Chunk(1000))
+            await db.ExecuteAsync("UPDATE fiscalia.respuesta SET vigente=0 WHERE vigente=1 AND tipo=@tipo AND registro IN @lote", new { lote, tipo }, tx);
+        await GuardarAsync(db, (Microsoft.Data.SqlClient.SqlTransaction)tx, entrega.Id, tipo, revision.Respuestas);
+        await db.ExecuteAsync("INSERT seguridad.bitacora(id_usuario,accion) VALUES(@Id,'CONFIRMAR_ENTREGA_FISCALIA')", new { usuario.Id }, tx);
+        await tx.CommitAsync();
+        return (entrega with { Omitidos = revision.Omitidos }, revision);
+    }
+
+    internal static async Task GuardarAsync(Microsoft.Data.SqlClient.SqlConnection db,
+        Microsoft.Data.SqlClient.SqlTransaction tx, long entrega, string destinoFiscalia,
+        IReadOnlyDictionary<long,Dictionary<string,string>> respuestas)
+    {
         using var tabla = new System.Data.DataTable();
         using var medidas = new System.Data.DataTable();
         foreach(var destino in new[] { tabla, medidas })
@@ -195,36 +215,62 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
             ("procedimiento_abreviado", "PROCEDIMIENTO ABREVIADO", typeof(bool)),
             ("inicio_juicio_oral", "INICIO DE JUICIO ORAL", typeof(bool)),
             ("situacion_conclusion", "SITUACIÓN O CONCLUSIÓN DEL PROCESO", typeof(string)),
+            ("nombre_fgr", "NOMBRE EN FGR", typeof(string)),
+            ("control_detencion", "CONTROL DE DETENCIÓN", typeof(bool)),
+            ("cumplimiento_masc", "CUMPLIMIENTO MASC", typeof(string)),
+            ("proceso_concluido", "PROCESO CONCLUIDO", typeof(bool)),
+            ("motivo_no_conclusion", "MOTIVO DE NO CONCLUSIÓN", typeof(string)),
+            ("otro_motivo", "OTRO MOTIVO DE NO CONCLUSIÓN", typeof(string)),
+            ("legal_original", "LEGAL ORIGINAL", typeof(string)),
+            ("vinculacion_original", "VINCULACIÓN ORIGINAL", typeof(string)),
+            ("juicio_original", "JUICIO ORIGINAL", typeof(string)),
             ("comentarios", "COMENTARIOS", typeof(string))
         ];
         foreach(var (columna, _, tipo) in columnas) tabla.Columns.Add(columna, tipo);
+        tabla.Columns.Add("tipo", typeof(string));
+        tabla.Columns.Add("incompetencia", typeof(string));
+        tabla.Columns.Add("audiencia_pendiente", typeof(bool));
+        tabla.Columns.Add("fecha_cumplimiento", typeof(DateTime));
         medidas.Columns.Add("orden", typeof(int));
         medidas.Columns.Add("medida", typeof(string));
-        foreach(var (registro, datos) in revision.Respuestas)
+        foreach(var (registro, datos) in respuestas)
         {
             var fila = tabla.NewRow();
-            fila["entrega"] = entrega.Id;
+            fila["entrega"] = entrega;
             fila["registro"] = registro;
+            fila["tipo"] = destinoFiscalia;
+            var recibido = datos["RECIBIDO POR FISCALÍA"];
+            if(recibido == FiscaliaFederal.Fuero) fila["incompetencia"] = "FUERO";
+            if(recibido == FiscaliaFederal.Interna) fila["incompetencia"] = "INTERNA";
+            if(datos.GetValueOrDefault("AUDIENCIA INICIAL") == FiscaliaFederal.Pendiente)
+                fila["audiencia_pendiente"] = true;
+            if(datos.TryGetValue("FECHA DE CUMPLIMIENTO MASC", out var fecha))
+                fila["fecha_cumplimiento"] = DateTime.ParseExact(fecha, "dd/MM/yyyy", System.Globalization.CultureInfo.InvariantCulture);
             foreach(var (columna, encabezado, tipo) in columnas)
             {
                 if(datos.TryGetValue(encabezado, out var valor))
-                    fila[columna] = tipo == typeof(bool) ? valor == "Sí" : valor;
+                    if(tipo != typeof(bool)) fila[columna] = valor;
+                    else if(valor is "Sí" or "No" || columna == "recibido_por_fiscalia") fila[columna] = valor == "Sí";
             }
             tabla.Rows.Add(fila);
             if(datos.TryGetValue("MEDIDA CAUTELAR", out var lista))
             {
                 var opcionesMedida = lista.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
                 for(var i = 0; i < opcionesMedida.Length; i++)
-                    medidas.Rows.Add(entrega.Id, registro, i + 1, opcionesMedida[i]);
+                    medidas.Rows.Add(entrega, registro, i + 1, opcionesMedida[i]);
             }
         }
-        foreach(var lote in procesadas.Where(f => f.VersionFiscalia.HasValue).Select(f => f.IdRegistro).Chunk(1000))
-            await db.ExecuteAsync("UPDATE fiscalia.respuesta SET vigente=0 WHERE vigente=1 AND registro IN @lote", new { lote }, tx);
-        await DatosRelacionales.CopiarAsync(db, (Microsoft.Data.SqlClient.SqlTransaction)tx, tabla, "fiscalia.respuesta");
-        await DatosRelacionales.CopiarAsync(db, (Microsoft.Data.SqlClient.SqlTransaction)tx, medidas, "fiscalia.respuesta_medida");
-        await db.ExecuteAsync("INSERT seguridad.bitacora(id_usuario,accion) VALUES(@Id,'CONFIRMAR_ENTREGA_FISCALIA')", new { usuario.Id }, tx);
-        await tx.CommitAsync();
-        return (entrega with { Omitidos = revision.Omitidos }, revision);
+        await DatosRelacionales.CopiarAsync(db, tx, tabla, "fiscalia.respuesta");
+        await DatosRelacionales.CopiarAsync(db, tx, medidas, "fiscalia.respuesta_medida");
+        if(destinoFiscalia=="F")
+            await db.ExecuteAsync("""
+                INSERT fiscalia.destino(folio,id_detenido,id_detencion,tipo,origen)
+                SELECT m.folio,m.id_detenido,m.id_detencion,'E','INCOMPETENCIA'
+                FROM fiscalia.respuesta s JOIN primer_respondiente.coincidencia_rnd m ON m.registro=s.registro AND m.orden=1
+                WHERE s.entrega=@entrega AND s.incompetencia='FUERO' AND NOT EXISTS (
+                    SELECT 1 FROM fiscalia.destino d WITH(UPDLOCK,HOLDLOCK)
+                    WHERE d.folio=m.folio AND d.id_detenido=m.id_detenido AND d.id_detencion=m.id_detencion AND d.tipo='E');
+                """, new { entrega }, tx);
     }
 
     public sealed class Opcion
@@ -237,11 +283,10 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
     internal static string VersionPlantilla(FilaInformePr fila) =>
         fila.VersionFiscalia?.ToString() ?? (fila.AvisoFiscalia is long aviso ? $"R{aviso}" : "");
 
-    internal const int ColumnaReferencia = 38;
-    internal static string[] ValoresPrecargados(FilaInformePr fila)
+    internal static string[] ValoresPrecargados(FilaInformePr fila, bool federal = false)
     {
         var datos = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string,string>>(fila.RespuestaFiscalia ?? "{}") ?? [];
-        return Respuesta.Select(campo => datos.GetValueOrDefault(campo, "").Trim()).ToArray();
+        return (federal ? FiscaliaFederal.Campos : Respuesta).Select(campo => datos.GetValueOrDefault(campo, "").Trim()).ToArray();
     }
 
     internal static readonly string[] Origen = ["INICIO ENTREGA", "FIN ENTREGA", "FOLIO ENTREGA", "CORPORACIÓN", "FOLIO RND INFORMADO", "FECHA DETENCIÓN", "NOMBRE INFORMADO", "ENTIDAD DETENCIÓN", "AUTORIDAD PUESTA", "FUERO"];
@@ -249,27 +294,29 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
     internal static readonly int[] Binarias = [11, 12, 14, 15, 17, 19, 21, 22, 23];
     internal static readonly (string Grupo, int Columna)[] Grupos = [("MOTIVOS_LIBERTAD", 13), ("DETENCION_ILEGAL", 16), ("MOTIVO_NO_VINCULACION", 18), ("MEDIDA_CAUTELAR", 20), ("DESCRIPCION_CONCLUSION", 24)];
 
-    public static byte[] Crear(IReadOnlyList<FilaInformePr> filas, IReadOnlyList<Opcion> opciones, long revision = 0, bool acumulada = false, bool actualizaciones = false)
+    public static byte[] Crear(IReadOnlyList<FilaInformePr> filas, IReadOnlyList<Opcion> opciones, long revision = 0, bool acumulada = false, bool actualizaciones = false, bool federal = false)
     {
+        var campos = federal ? FiscaliaFederal.Campos : Respuesta;
+        var referencia = Origen.Length + campos.Length + 13;
         using var libro = new XLWorkbook();
         if(revision > 0) libro.Properties.Keywords = $"EM-FISCALIA-{revision}";
         var hoja = libro.AddWorksheet("Seguimiento");
         hoja.Range(1, 1, 1, Origen.Length).Merge().Value = "DATOS REPORTADOS POR PRIMER RESPONDIENTE";
-        hoja.Range(1, Origen.Length + 1, 1, Origen.Length + Respuesta.Length).Merge().Value = "SEGUIMIENTO DE FISCALÍA — CAMPOS PARA LLENAR";
-        var ultimaRespuesta = Origen.Length + Respuesta.Length;
+        hoja.Range(1, Origen.Length + 1, 1, Origen.Length + campos.Length).Merge().Value = federal ? "SEGUIMIENTO FEDERAL · FGR" : "SEGUIMIENTO ESTATAL · CAMPOS PARA LLENAR";
+        var ultimaRespuesta = Origen.Length + campos.Length;
         string[] camposRnd = ["Folio RND localizado", "ID de persona detenida", "ID de detención", "Nombre en RND",
             "Fecha de detención en RND", "Entidad en RND", "Municipio en RND", "Fuero en RND",
             "ID de puesta a disposición", "Autoridad en RND", "Motivo de detención", "Tipo de detención"];
-        var encabezados = Origen.Concat(Respuesta).Concat(camposRnd).ToArray();
+        var encabezados = Origen.Concat(campos).Concat(camposRnd).ToArray();
         hoja.Range(1, ultimaRespuesta + 1, 1, encabezados.Length).Merge().Value = "REGISTRO NACIONAL DE DETENCIONES — DATOS PRECARGADOS";
         EstiloExcel.Banda(hoja.Range(1, ultimaRespuesta + 1, 2, encabezados.Length), EstiloExcel.Dorado);
         for(var i = 0; i < encabezados.Length; i++) hoja.Cell(2, i + 1).Value = encabezados[i];
         if(acumulada)
         {
-            hoja.Cell(2, ColumnaReferencia).Value = "REFERENCIA";
-            hoja.Cell(2, ColumnaReferencia + 1).Value = "VERSIÓN";
-            hoja.Column(ColumnaReferencia).Hide();
-            hoja.Column(ColumnaReferencia + 1).Hide();
+            hoja.Cell(2, referencia).Value = "REFERENCIA";
+            hoja.Cell(2, referencia + 1).Value = "VERSIÓN";
+            hoja.Column(referencia).Hide();
+            hoja.Column(referencia + 1).Hide();
         }
         var numero = 3;
         foreach(var r in filas)
@@ -289,9 +336,9 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
                 hoja.Cell(numero, ultimaRespuesta + colRnd + 1).Value = string.Join("\n", cruces.Select(valoresRnd[colRnd]));
             if(acumulada)
             {
-                hoja.Cell(numero, ColumnaReferencia).Value = r.IdRegistro.ToString();
-                hoja.Cell(numero, ColumnaReferencia + 1).Value = VersionPlantilla(r);
-                var respuesta = ValoresPrecargados(r);
+                hoja.Cell(numero, referencia).Value = r.IdRegistro.ToString();
+                hoja.Cell(numero, referencia + 1).Value = VersionPlantilla(r);
+                var respuesta = ValoresPrecargados(r, federal);
                 for(var colRespuesta = 0; colRespuesta < respuesta.Length; colRespuesta++)
                     hoja.Cell(numero, Origen.Length + colRespuesta + 1).Value = respuesta[colRespuesta];
             }
@@ -313,8 +360,8 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
         hoja.RangeUsed()!.Style.Alignment.WrapText = true;
         hoja.Row(1).Height = 30; hoja.Row(2).Height = 45;
         foreach(var columna in new[] { 1, 2, 6 }) hoja.Column(columna).Style.DateFormat.Format = "dd/MM/yyyy";
-        hoja.Range(2, 1, ultima, acumulada ? ColumnaReferencia + 1 : encabezados.Length).SetAutoFilter();
-        foreach(var columna in Binarias)
+        hoja.Range(2, 1, ultima, acumulada ? referencia + 1 : encabezados.Length).SetAutoFilter();
+        foreach(var columna in federal ? FiscaliaFederal.Binarias : Binarias)
         {
             var validacion = hoja.Range(3, columna, ultima, columna).CreateDataValidation();
             validacion.List("\"Sí,No\"", true);
@@ -322,7 +369,7 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
         }
         var catalogos = libro.AddWorksheet("Catálogos");
         var col = 1;
-        foreach(var (grupo, destino) in Grupos)
+        foreach(var (grupo, destino) in federal ? Array.Empty<(string,int)>() : Grupos)
         {
             catalogos.Cell(1, col).Value = grupo;
             var lista = opciones.Where(o => o.Grupo == grupo).ToList();
@@ -334,6 +381,17 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
                 validacion.ShowErrorMessage = false;
             }
             col++;
+        }
+        if(federal)
+        {
+            foreach(var (destino, valores) in FiscaliaFederal.Listas)
+            {
+                catalogos.Cell(1, col).Value = campos[destino - 11];
+                for(int j=0; j<valores.Length; j++) catalogos.Cell(j+2,col).Value=valores[j];
+                hoja.Range(3,destino,ultima,destino).CreateDataValidation().List(catalogos.Range(2,col,valores.Length+1,col),true);
+                col++;
+            }
+            hoja.Column(24).Style.DateFormat.Format = "dd/MM/yyyy";
         }
         EstiloExcel.Encabezado(catalogos, col - 1);
         catalogos.Columns().Width = 65; catalogos.RangeUsed()!.Style.Alignment.WrapText = true;
@@ -355,6 +413,13 @@ public sealed class PlantillaFiscaliaService(SqlConnectionFactory factory)
             "De MASC a Comentarios, los campos son opcionales. Cuando se alcance la vinculación, la conclusión informada debe estar en el catálogo y ser consistente con el procedimiento abreviado y el juicio oral.",
             "Conserve los datos de origen y las referencias de la plantilla. Separe las medidas cautelares con punto y coma."
         ];
+        if(federal)
+        {
+            instrucciones[0]="Plantilla acumulada de la Fiscalía General de la República";
+            instrucciones[2]="Complete solo las filas que desea entregar. En Recibido por Fiscalía elija la respuesta de la lista.";
+            instrucciones[4]="La incompetencia de fuero cierra el seguimiento federal y habilita el estatal si aún no existe. La incompetencia interna no lo transfiere.";
+            instrucciones[5]="Complete las etapas aplicables. En Detención legal, Sí significa legal y No significa ilegal. Use día/mes/año para la fecha de cumplimiento.";
+        }
         for(var j = 0; j < instrucciones.Length; j++) guia.Cell(j + 1, 1).Value = instrucciones[j];
         EstiloExcel.Encabezado(guia, 1, 30);
         guia.Column(1).Width = 110; guia.Column(1).Style.Alignment.WrapText = true;
